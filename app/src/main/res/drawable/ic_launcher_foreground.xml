@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A simple camera body with a big lens: the M1 brought back to life. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- body -->
+    <path
+        android:fillColor="#FFF2F2F2"
+        android:pathData="M30,40h10l4,-6h20l4,6h10a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z" />
+    <!-- lens ring -->
+    <path
+        android:fillColor="#FF16161A"
+        android:pathData="M54,57m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
+    <!-- lens glass -->
+    <path
+        android:fillColor="#FFFFB020"
+        android:pathData="M54,57m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <!-- highlight -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M50.5,53.5m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+</vector>

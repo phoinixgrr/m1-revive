@@ -1,0 +1,776 @@
+package app.m1revive
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
+import android.util.LruCache
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.m1revive.camera.BleException
+import app.m1revive.camera.CameraConnection
+import app.m1revive.camera.CameraConnector
+import app.m1revive.camera.CameraError
+import app.m1revive.camera.CameraEvent
+import app.m1revive.camera.CameraFile
+import app.m1revive.camera.CameraHttp
+import app.m1revive.camera.CameraSetting
+import app.m1revive.camera.ConnectStep
+import app.m1revive.camera.LiveFrame
+import app.m1revive.camera.LiveViewReceiver
+import app.m1revive.camera.M1
+import app.m1revive.camera.PairingDeniedException
+import app.m1revive.camera.PairingStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import kotlin.math.abs
+
+private const val TAG = "M1VM"
+
+sealed interface ConnState {
+    data object Idle : ConnState
+    data class Connecting(val step: ConnectStep) : ConnState
+    data class Connected(val cameraLabel: String, val firmware: String, val lens: String?) : ConnState
+    data class Failed(val message: String, val offerForget: Boolean = false) : ConnState
+}
+
+data class Gallery(
+    val files: List<CameraFile> = emptyList(),
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val error: String? = null,
+    val saved: Set<String> = emptySet(),
+    val saving: SaveProgress? = null,
+)
+
+data class SaveProgress(val done: Int, val total: Int, val current: String, val megabytesPerSecond: Float = 0f)
+
+/** A running multi-shot job, shown as a banner over live view. */
+sealed interface Sequence {
+    val done: Int
+    val total: Int
+
+    data class TimeLapse(override val done: Int, override val total: Int, val nextInSeconds: Int) : Sequence
+    data class Bracket(override val done: Int, override val total: Int, val ev: String) : Sequence
+    data class Timer(val secondsLeft: Int) : Sequence {
+        override val done = 0
+        override val total = 1
+    }
+}
+
+class CameraViewModel(app: Application) : AndroidViewModel(app) {
+
+    val prefs = Prefs(app)
+    private val photos = PhotoStore(app)
+    private val store = PairingStore(app)
+    private val connector = CameraConnector(app, store)
+
+    private val _conn = MutableStateFlow<ConnState>(ConnState.Idle)
+    val conn: StateFlow<ConnState> = _conn.asStateFlow()
+
+    private val _frame = MutableStateFlow<LiveFrame?>(null)
+    val frame: StateFlow<LiveFrame?> = _frame.asStateFlow()
+
+    private val _status = MutableStateFlow<Map<String, String>>(emptyMap())
+    val status: StateFlow<Map<String, String>> = _status.asStateFlow()
+
+    private val _gallery = MutableStateFlow(Gallery())
+    val gallery: StateFlow<Gallery> = _gallery.asStateFlow()
+
+    private val _shooting = MutableStateFlow(false)
+    val shooting: StateFlow<Boolean> = _shooting.asStateFlow()
+
+    private val _sequence = MutableStateFlow<Sequence?>(null)
+    val sequence: StateFlow<Sequence?> = _sequence.asStateFlow()
+
+    private val _lastShot = MutableStateFlow<Pair<CameraFile, Bitmap?>?>(null)
+    val lastShot: StateFlow<Pair<CameraFile, Bitmap?>?> = _lastShot.asStateFlow()
+
+    private val _busy = MutableStateFlow<String?>(null)
+
+    /** A short-lived "preparing…" message for share/export work. */
+    val busy: StateFlow<String?> = _busy.asStateFlow()
+
+    private val _intents = MutableSharedFlow<android.content.Intent>(extraBufferCapacity = 2)
+
+    /** Share sheets for the activity to launch. */
+    val intents: SharedFlow<android.content.Intent> = _intents
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages
+
+    val hasSavedCamera: Boolean get() = store.load() != null
+    val isBluetoothOn: Boolean get() = connector.isBluetoothOn
+
+    private var connection: CameraConnection? = null
+    private var live: LiveViewReceiver? = null
+    private var connectJob: Job? = null
+    private var sequenceJob: Job? = null
+    private val sessionJobs = mutableListOf<Job>()
+    private val liveJobs = mutableListOf<Job>()
+    private var remoteWanted = false
+
+    private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val thumbGate = Semaphore(2)
+    private val saveLock = Mutex()
+    private var saveJob: Job? = null
+    @Volatile private var cancelSave = false
+
+    // What we know about the card, to spot new shots without re-reading everything.
+    private val cardLock = Mutex()
+    private val knownPaths = mutableSetOf<String>()
+    private var cardIndexed = false
+
+    // ---------------- Connection ----------------
+
+    fun connect() {
+        if (connectJob?.isActive == true || connection != null) return
+        connectJob = viewModelScope.launch {
+            try {
+                val c = connector.connect { step -> _conn.value = ConnState.Connecting(step) }
+                connection = c
+                _conn.value = ConnState.Connected(
+                    cameraLabel = c.ssid.removePrefix("YI_").replace('_', ' '),
+                    firmware = c.firmware.body,
+                    lens = c.lens,
+                )
+                watchSession(c)
+                if (remoteWanted) startRemote()
+                sessionJobs += viewModelScope.launch { runCatching { indexCard(c) } }
+            } catch (e: Throwable) {
+                if (e is CancellationException && e !is TimeoutCancellationException) {
+                    _conn.value = ConnState.Idle
+                    throw e
+                }
+                Log.w(TAG, "connect failed", e)
+                _conn.value = ConnState.Failed(friendly(e), offerForget = e is BleException && hasSavedCamera)
+            }
+        }
+    }
+
+    fun permissionsDenied() {
+        _conn.value = ConnState.Failed("M1 Revive needs Bluetooth and Nearby devices permission to reach the camera.")
+    }
+
+    fun bluetoothOff() {
+        _conn.value = ConnState.Failed("Turn on Bluetooth to find the camera.")
+    }
+
+    fun cancelConnect() {
+        connectJob?.cancel()
+        connectJob = null
+        _conn.value = ConnState.Idle
+    }
+
+    fun disconnect() {
+        val c = connection ?: return
+        viewModelScope.launch {
+            stopSequence()
+            stopLiveView()
+            c.http.stopRemote()
+            teardown(ConnState.Idle)
+        }
+    }
+
+    fun forgetCamera() {
+        disconnect()
+        connector.forget()
+        _conn.value = ConnState.Idle
+    }
+
+    private fun watchSession(c: CameraConnection) {
+        sessionJobs += viewModelScope.launch {
+            c.link.notifications.first { (uuid, value) ->
+                uuid == M1.CAMERA_EVENT && CameraEvent.endsSession(M1.ascii(value))
+            }
+            teardown(ConnState.Failed("The camera ended the connection"))
+        }
+        sessionJobs += viewModelScope.launch {
+            c.wifi.lost.first { it }
+            teardown(ConnState.Failed("Lost the camera's Wi-Fi"))
+        }
+    }
+
+    private fun teardown(next: ConnState) {
+        sequenceJob?.cancel()
+        _sequence.value = null
+        stopLiveView()
+        sessionJobs.forEach { it.cancel() }
+        sessionJobs.clear()
+        connection?.close()
+        connection = null
+        _frame.value = null
+        _lastShot.value = null
+        _gallery.value = Gallery()
+        knownPaths.clear()
+        cardIndexed = false
+        thumbs.evictAll()
+        _conn.value = next
+    }
+
+    private fun friendly(e: Throwable): String = when (e) {
+        is PairingDeniedException -> "Pairing was declined on the camera. Try again and press Accept."
+        is TimeoutCancellationException -> when ((_conn.value as? ConnState.Connecting)?.step) {
+            ConnectStep.SEARCHING -> "Couldn't find the camera. Is it switched on and close by?"
+            ConnectStep.ACCEPT_ON_CAMERA -> "No answer from the camera. Press Accept when it asks."
+            ConnectStep.JOINING_WIFI -> "Couldn't join the camera's Wi-Fi."
+            else -> "The camera stopped answering. Switch it off and on, then try again."
+        }
+        is CameraError -> e.message ?: "The camera returned an error"
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
+    // ---------------- Live view & remote control ----------------
+
+    fun setRemoteWanted(wanted: Boolean) {
+        remoteWanted = wanted
+        if (connection == null) return
+        if (wanted) startRemote()
+        else if (sequenceJob?.isActive != true) {
+            viewModelScope.launch { stopLiveView(); connection?.http?.stopRemote() }
+        }
+    }
+
+    fun setHistogram(on: Boolean) {
+        prefs.histogram.value = on
+        live?.computeHistogram = on
+    }
+
+    private fun startRemote() {
+        val c = connection ?: return
+        if (live != null) return
+        val receiver = LiveViewReceiver(c.network)
+        receiver.computeHistogram = prefs.histogram.value
+        live = receiver
+        receiver.start(viewModelScope)
+        liveJobs += viewModelScope.launch { receiver.frame.collect { if (it != null) _frame.value = it } }
+        liveJobs += viewModelScope.launch { receiver.status.collect { if (it.isNotEmpty()) _status.value = it } }
+        liveJobs += viewModelScope.launch {
+            // Start remote control, and kick it again if frames stop (the camera can drop it).
+            var lastKick = 0L
+            while (isActive && live === receiver) {
+                val now = SystemClock.uptimeMillis()
+                val stale = now - receiver.lastFrameAt > 4_000
+                if (stale && now - lastKick > 4_000) {
+                    lastKick = now
+                    runCatching { c.http.startRemote() }.onFailure { Log.w(TAG, "RCStartRemoteCtl failed", it) }
+                }
+                delay(1_000)
+            }
+        }
+    }
+
+    private fun stopLiveView() {
+        liveJobs.forEach { it.cancel() }
+        liveJobs.clear()
+        live?.stop()
+        live = null
+    }
+
+    fun shoot() {
+        val c = connection ?: return
+        if (_shooting.value || sequenceJob?.isActive == true) return
+        val timer = prefs.selfTimer.value
+        if (timer > 0) {
+            sequenceJob = viewModelScope.launch {
+                try {
+                    for (left in timer downTo 1) {
+                        _sequence.value = Sequence.Timer(left)
+                        delay(1_000)
+                    }
+                    _sequence.value = null
+                    shootOnce(c)
+                } catch (e: Throwable) {
+                    if (e !is CancellationException) _messages.tryEmit("Shutter: ${friendly(e)}")
+                } finally {
+                    _sequence.value = null
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { shootOnce(c) }.onFailure { if (it !is CancellationException) _messages.tryEmit("Shutter: ${friendly(it)}") }
+        }
+    }
+
+    /** Volume keys act as a shutter release while the Remote screen is showing. */
+    fun onShutterKey(): Boolean {
+        if (connection == null || !remoteWanted) return false
+        if (sequenceJob?.isActive != true) shoot()
+        return true
+    }
+
+    private suspend fun shootOnce(c: CameraConnection) {
+        _shooting.value = true
+        try {
+            c.http.shoot()
+        } finally {
+            _shooting.value = false
+        }
+        viewModelScope.launch { pickUpNewShots(c) }
+    }
+
+    fun set(setting: CameraSetting, value: String) {
+        val c = connection ?: return
+        _status.update { it + (setting.statusKey to value) } // optimistic; next frame confirms
+        viewModelScope.launch {
+            runCatching { c.http.set(setting, value) }
+                .onFailure { _messages.tryEmit("${setting.label}: ${friendly(it)}") }
+        }
+    }
+
+    fun autoFocus() {
+        val c = connection ?: return
+        viewModelScope.launch {
+            runCatching { c.http.autoFocus() }.onFailure { _messages.tryEmit("Focus: ${friendly(it)}") }
+        }
+    }
+
+    /** [nx]/[ny] are 0..1 across the live picture. */
+    fun focusAt(nx: Float, ny: Float) {
+        val c = connection ?: return
+        val aspect = _status.value["ImageAspect"]
+        val x = if (aspect == "4:3" || aspect == "1:1" || aspect == null) 40 + nx * 640 else nx * 720
+        val y = ny * 480
+        viewModelScope.launch {
+            runCatching { c.http.focusAt(x.toInt().coerceIn(0, 720), y.toInt().coerceIn(0, 480)) }
+                .onFailure { _messages.tryEmit("Focus: ${friendly(it)}") }
+        }
+    }
+
+    // ---------------- Time-lapse & bracketing ----------------
+
+    fun startTimeLapse() {
+        val c = connection ?: return
+        if (sequenceJob?.isActive == true) return
+        val interval = prefs.intervalSeconds.value.coerceAtLeast(2)
+        val total = prefs.intervalCount.value
+        sequenceJob = viewModelScope.launch {
+            var done = 0
+            try {
+                while (isActive && (total == 0 || done < total)) {
+                    val started = SystemClock.uptimeMillis()
+                    _sequence.value = Sequence.TimeLapse(done, total, 0)
+                    runCatching { shootOnce(c) }.onFailure {
+                        if (it is CancellationException) throw it
+                        _messages.tryEmit("Time-lapse shot ${done + 1}: ${friendly(it)}")
+                    }
+                    done++
+                    if (total != 0 && done >= total) break
+                    val nextAt = started + interval * 1000L
+                    while (isActive) {
+                        val left = nextAt - SystemClock.uptimeMillis()
+                        if (left <= 0) break
+                        _sequence.value = Sequence.TimeLapse(done, total, ((left + 999) / 1000).toInt())
+                        delay(minOf(left, 250))
+                    }
+                }
+                _messages.tryEmit("Time-lapse finished: $done shots")
+            } finally {
+                _sequence.value = null
+            }
+        }
+    }
+
+    fun startBracket() {
+        val c = connection ?: return
+        if (sequenceJob?.isActive == true) return
+        val mode = _status.value["ExposureMode"]
+        if (!CameraSetting.EV.editableIn(mode)) {
+            _messages.tryEmit("Bracketing works in P, A or S mode")
+            return
+        }
+        val evs = CameraSetting.EV.options
+        val original = _status.value["EV"] ?: "0.0"
+        val center = evs.indexOfFirst { sameEv(it, original) }.takeIf { it >= 0 } ?: evs.indexOf("0.0")
+        val shots = prefs.bracketShots.value
+        val step = prefs.bracketStepThirds.value
+        val targets = (-(shots / 2)..(shots / 2)).map { k -> evs[(center + k * step).coerceIn(0, evs.lastIndex)] }
+        sequenceJob = viewModelScope.launch {
+            try {
+                targets.forEachIndexed { i, ev ->
+                    _sequence.value = Sequence.Bracket(i, targets.size, ev)
+                    c.http.set(CameraSetting.EV, ev)
+                    awaitCameraEv(ev)
+                    shootOnce(c)
+                    delay(400)
+                }
+                _messages.tryEmit("Bracket done: ${targets.size} shots")
+            } catch (e: Throwable) {
+                if (e !is CancellationException) _messages.tryEmit("Bracket: ${friendly(e)}")
+            } finally {
+                _sequence.value = null
+                runCatching { c.http.set(CameraSetting.EV, original) }
+            }
+        }
+    }
+
+    fun stopSequence() {
+        sequenceJob?.cancel()
+        sequenceJob = null
+    }
+
+    /** Waits until a live-view frame confirms the camera applied the EV (not our optimistic copy). */
+    private suspend fun awaitCameraEv(ev: String) {
+        val receiver = live
+        if (receiver == null) {
+            delay(1_000)
+            return
+        }
+        withTimeoutOrNull(3_000) { receiver.status.first { sameEv(it["EV"], ev) } }
+    }
+
+    private fun sameEv(a: String?, b: String?): Boolean {
+        val x = a?.toFloatOrNull() ?: return false
+        val y = b?.toFloatOrNull() ?: return false
+        return abs(x - y) < 0.05f
+    }
+
+    // ---------------- Card index & new shots ----------------
+
+    /** Reads the whole card once per connection; also feeds the Photos tab. */
+    private suspend fun indexCard(c: CameraConnection): List<CameraFile> = cardLock.withLock {
+        val all = fileAccess(c) {
+            val out = mutableListOf<CameraFile>()
+            val page = 100
+            var start = 1
+            while (true) {
+                val batch = c.http.listFiles(start, start + page - 1)
+                out += batch
+                if (batch.size < page || out.size > 20_000) break
+                start += page
+            }
+            out
+        }
+        Log.i(TAG, "card: ${all.size} files, first=${all.firstOrNull()?.name} last=${all.lastOrNull()?.name}")
+        knownPaths.clear()
+        knownPaths += all.map { it.path }
+        cardIndexed = true
+        val files = all.distinctBy { it.path }.sortedByDescending { it.epochSeconds }
+        val saved = withContext(Dispatchers.IO) { savedNames() }
+        _gallery.update { it.copy(files = files, loaded = true, saved = saved) }
+        files
+    }
+
+    /** After a shot: find the new file(s) cheaply, show a thumbnail and auto-save if enabled. */
+    private suspend fun pickUpNewShots(c: CameraConnection) {
+        if (!cardIndexed) {
+            runCatching { indexCard(c) }
+            return // the new shot is now part of the index; nothing to diff against
+        }
+        var fresh: List<CameraFile> = emptyList()
+        for (attempt in 0 until 4) {
+            delay(if (attempt == 0) 800 else 1_200) // the camera needs a moment to write the file
+            fresh = runCatching {
+                cardLock.withLock {
+                    val count = knownPaths.size
+                    // Check both ends of the list: on firmware 3.2 the newest files come first, but
+                    // guessing the order from dates proved unreliable, and two small requests are cheap.
+                    val candidates = fileAccess(c) { c.http.listFiles(1, 6) + c.http.listFiles(count + 1, count + 6) }
+                    candidates.filter { it.path !in knownPaths }.distinctBy { it.path }.also { new ->
+                        knownPaths += new.map { it.path }
+                    }
+                }
+            }.getOrElse { emptyList() }
+            if (fresh.isNotEmpty()) break
+        }
+        if (fresh.isEmpty()) return
+        Log.i(TAG, "new shots: ${fresh.map { it.name }}")
+        _gallery.update { g -> if (g.loaded) g.copy(files = (fresh + g.files).distinctBy { it.path }) else g }
+
+        // Show the JPG of the newest shot (or the DNG if shooting RAW only).
+        val newest = fresh.filterNot { it.isRaw }.maxByOrNull { it.epochSeconds } ?: fresh.maxBy { it.epochSeconds }
+        _lastShot.value = newest to null
+        _lastShot.value = newest to thumbnail(newest)
+
+        if (prefs.autoSave.value) {
+            val keep = fresh.filter { f -> !f.isRaw || fresh.none { it.rawSibling == f.path } }
+            save(keep, includeRaw = false, quiet = true)
+        }
+    }
+
+    /**
+     * Some firmware may refuse file commands while remote control is active. If a file command
+     * fails during live view, stop remote control, retry, and let the live-view watchdog restart it.
+     */
+    private suspend fun <T> fileAccess(c: CameraConnection, block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: IOException) {
+            if (live == null) throw e
+            Log.i(TAG, "file command failed during remote control, retrying without it: $e")
+            c.http.stopRemote()
+            delay(300)
+            block()
+        }
+
+    // ---------------- Photos ----------------
+
+    fun loadFiles(force: Boolean = false) {
+        val c = connection ?: return
+        if (_gallery.value.loading) return
+        if (!force && _gallery.value.loaded) return
+        _gallery.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                indexCard(c)
+                _gallery.update { it.copy(loading = false) }
+            } catch (e: Throwable) {
+                _gallery.update { it.copy(loading = false, error = friendly(e)) }
+            }
+        }
+    }
+
+    suspend fun thumbnail(file: CameraFile): Bitmap? {
+        thumbs.get(file.path)?.let { return it }
+        val c = connection ?: return null
+        return thumbGate.withPermit {
+            thumbs.get(file.path) ?: runCatching {
+                val bytes = c.http.fileBytes(file, CameraHttp.Size.THUMB)
+                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+            }.getOrNull()?.also { thumbs.put(file.path, it) }
+        }
+    }
+
+    suspend fun preview(file: CameraFile): Bitmap? {
+        val c = connection ?: return null
+        return runCatching {
+            val bytes = c.http.fileBytes(file, CameraHttp.Size.PREVIEW)
+            withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+        }.getOrNull() ?: thumbnail(file)
+    }
+
+    suspend fun info(file: CameraFile): Map<String, String> =
+        connection?.http?.let { runCatching { it.fileInfo(file.path) }.getOrNull() } ?: emptyMap()
+
+    fun save(files: List<CameraFile>, includeRaw: Boolean, quiet: Boolean = false) {
+        val c = connection ?: return
+        if (files.isEmpty()) return
+        saveJob = viewModelScope.launch {
+            saveLock.withLock {
+                val jobs = files.flatMap { f ->
+                    listOfNotNull(f.path to f, if (includeRaw) f.rawSibling?.let { it to f } else null)
+                }.filter { (path, _) -> path.substringAfterLast('/') !in _gallery.value.saved }
+                if (jobs.isEmpty()) {
+                    if (!quiet) _messages.tryEmit("Already on your phone")
+                    return@withLock
+                }
+                cancelSave = false
+                var done = 0
+                var failed = 0
+                var bytesTotal = 0L
+                val started = SystemClock.uptimeMillis()
+                try {
+                    for ((path, file) in jobs) {
+                        val name = path.substringAfterLast('/')
+                        val before = bytesTotal
+                        val progress = { bytes: Long ->
+                            val secs = (SystemClock.uptimeMillis() - started) / 1000f
+                            val speed = if (secs > 0.5f) (before + bytes) / secs / 1_000_000f else 0f
+                            _gallery.update { it.copy(saving = SaveProgress(done, jobs.size, name, speed)) }
+                        }
+                        progress(0)
+                        try {
+                            val size = withContext(Dispatchers.IO) { saveOne(c, file, path, name, progress) }.second
+                            bytesTotal += size
+                            _gallery.update { it.copy(saved = it.saved + name) }
+                        } catch (e: java.util.concurrent.CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "save $path failed", e)
+                            failed++
+                        }
+                        done++
+                    }
+                } catch (e: java.util.concurrent.CancellationException) {
+                    _messages.tryEmit("Stopped. Saved $done of ${jobs.size}")
+                    return@withLock
+                } finally {
+                    _gallery.update { it.copy(saving = null) }
+                }
+                when {
+                    failed > 0 -> _messages.tryEmit("Saved ${done - failed} of $done (some files failed)")
+                    quiet -> _messages.tryEmit("Saved ${jobs.joinToString { it.first.substringAfterLast('/') }} to phone")
+                    else -> _messages.tryEmit("Saved ${jobs.size} to DCIM/M1 Revive")
+                }
+            }
+        }
+    }
+
+    fun cancelSave() {
+        cancelSave = true
+    }
+
+    /** Saves the file if needed and returns its MediaStore URI. */
+    suspend fun savedUri(file: CameraFile): Uri? {
+        withContext(Dispatchers.IO) { photos.find(file.name) }?.let { return it }
+        val c = connection ?: return null
+        return runCatching {
+            saveLock.withLock { withContext(Dispatchers.IO) { saveOne(c, file, file.path, file.name) { } }.first }
+                .also { _gallery.update { it.copy(saved = it.saved + file.name) } }
+        }.onFailure { _messages.tryEmit("Couldn't fetch ${file.name}: ${friendly(it)}") }.getOrNull()
+    }
+
+    /** Streams one original from the camera into the album. Returns its URI and size in bytes. */
+    private suspend fun saveOne(
+        c: CameraConnection, file: CameraFile, path: String, name: String, onBytes: (Long) -> Unit,
+    ): Pair<Uri, Long> {
+        val isRaw = name.endsWith(".DNG", ignoreCase = true)
+        var size = 0L
+        val taken = file.epochSeconds.takeIf { it > 0 }?.let { PhotoStore.cameraToUtcMillis(it) }
+        val uri = c.http.download(
+            "command" to "GetFile", "path" to path, "date" to file.date,
+            "resulotion" to CameraHttp.Size.ORIGINAL.wire,
+        ) { input, _ ->
+            photos.saveToAlbum(name, if (isRaw) "image/x-adobe-dng" else "image/jpeg", taken) { out ->
+                PhotoStore.copy(input, out, onBytes = { size = it; onBytes(it) }, isCancelled = { cancelSave })
+            }
+        }
+        return uri to size
+    }
+
+    private fun savedNames(): Set<String> = photos.savedNames()
+
+    // ---------------- Sharing & editing ----------------
+
+    /**
+     * Shares photos with any app. [quick] sends 2048 px copies (fast for Viber, Messenger, WhatsApp,
+     * and without camera metadata); otherwise the originals are saved to the album and shared.
+     */
+    fun share(files: List<CameraFile>, quick: Boolean) {
+        val c = connection ?: return
+        val shareable = files // RAW-only files always go as originals; phones can't resize DNG
+        if (shareable.isEmpty()) return
+        viewModelScope.launch {
+            _busy.value = "Preparing ${shareable.size} photo(s)…"
+            try {
+                val uris = mutableListOf<Uri>()
+                withContext(Dispatchers.IO) { photos.clearShareCache() }
+                shareable.forEachIndexed { i, f ->
+                    _busy.value = "Preparing ${i + 1} of ${shareable.size}…"
+                    val uri = if (quick && !f.isRaw) {
+                        val bytes = downloadOriginal(c, f, "Photo ${i + 1} of ${shareable.size}:")
+                        withContext(Dispatchers.Default) {
+                            val bmp = PhotoStore.decodeScaled(bytes, QUICK_SHARE_EDGE) ?: error("Can't decode ${f.name}")
+                            photos.shareFile(f.name.substringBeforeLast('.') + "_share.jpg") { out ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                            }.also { bmp.recycle() }
+                        }
+                    } else {
+                        savedUri(f) ?: return@launch
+                    }
+                    uris += uri
+                }
+                val mime = if (shareable.all { it.isRaw }) "image/x-adobe-dng" else if (shareable.any { it.isRaw }) "image/*" else "image/jpeg"
+                _intents.tryEmit(photos.shareIntent(uris, mime))
+            } catch (e: Throwable) {
+                if (e !is CancellationException) _messages.tryEmit("Share: ${friendly(e)}")
+            } finally {
+                _busy.value = null
+            }
+        }
+    }
+
+    /** Loads a photo for editing, sized for social media and messaging. */
+    /** Downloads a full-size file into memory, showing percentage in [busy]. */
+    private suspend fun downloadOriginal(c: CameraConnection, file: CameraFile, label: String): ByteArray {
+        val started = SystemClock.uptimeMillis()
+        val bytes = c.http.download(
+            "command" to "GetFile", "path" to file.path, "date" to file.date,
+            "resulotion" to CameraHttp.Size.ORIGINAL.wire,
+        ) { input, length ->
+            val out = java.io.ByteArrayOutputStream(if (length > 0) length.toInt() else 8 shl 20)
+            var lastPct = -1
+            PhotoStore.copy(input, out, onBytes = { n ->
+                val pct = if (length > 0) (n * 100 / length).toInt() else -1
+                if (pct != lastPct) {
+                    lastPct = pct
+                    _busy.value = if (pct >= 0) "$label $pct%" else "$label ${n / 1_000_000} MB"
+                }
+            }, isCancelled = { false })
+            out.toByteArray()
+        }
+        val ms = SystemClock.uptimeMillis() - started
+        Log.i(TAG, "original ${file.name}: ${bytes.size / 1024} KB in $ms ms (${bytes.size / 1000f / ms.coerceAtLeast(1)} MB/s)")
+        return bytes
+    }
+
+    /**
+     * Renders the edit from the full-size photo (fetched now, scaled to [EDIT_EDGE]) and saves or
+     * shares it. The editor itself works on the quick preview, so it opens instantly.
+     */
+    fun exportEdit(file: CameraFile, edit: PhotoEdit, andShare: Boolean) {
+        val c = connection ?: return
+        viewModelScope.launch {
+            _busy.value = "Downloading full photo…"
+            try {
+                val bytes = downloadOriginal(c, file, "Downloading full photo")
+                _busy.value = if (andShare) "Preparing…" else "Saving…"
+                val name = file.name.substringBeforeLast('.') + "_edit_" + (System.currentTimeMillis() / 1000 % 100000) + ".jpg"
+                val out = withContext(Dispatchers.Default) {
+                    val src = PhotoStore.decodeScaled(bytes, EDIT_EDGE) ?: error("Can't decode ${file.name}")
+                    edit.render(src).also { if (it !== src) src.recycle() }
+                }
+                val uri = withContext(Dispatchers.IO) {
+                    photos.saveToAlbum(name, "image/jpeg", System.currentTimeMillis(), PhotoStore.EDITED_ALBUM) {
+                        out.compress(Bitmap.CompressFormat.JPEG, 92, it)
+                    }
+                }
+                out.recycle()
+                if (andShare) _intents.tryEmit(photos.shareIntent(listOf(uri), "image/jpeg"))
+                else _messages.tryEmit("Saved to DCIM/M1 Revive/Edited")
+            } catch (e: Throwable) {
+                if (e !is CancellationException) _messages.tryEmit("Edit: ${friendly(e)}")
+            } finally {
+                _busy.value = null
+            }
+        }
+    }
+
+    fun delete(files: List<CameraFile>) {
+        val c = connection ?: return
+        viewModelScope.launch {
+            val paths = files.flatMap { listOfNotNull(it.path, it.rawSibling) }
+            runCatching { fileAccess(c) { c.http.delete(paths) } }
+                .onSuccess {
+                    files.forEach { thumbs.remove(it.path) }
+                    cardLock.withLock { knownPaths -= paths.toSet() }
+                    _gallery.update { g -> g.copy(files = g.files.filterNot { it in files }) }
+                    _messages.tryEmit("Deleted ${files.size} from the camera")
+                }
+                .onFailure { _messages.tryEmit("Delete: ${friendly(it)}") }
+        }
+    }
+
+    override fun onCleared() {
+        teardown(ConnState.Idle)
+    }
+
+    companion object {
+        const val QUICK_SHARE_EDGE = 2048
+        const val EDIT_EDGE = 2560
+    }
+}
