@@ -35,6 +35,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +118,22 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     val dialTarget = dial
     LaunchedEffect(mode, dialTarget) {
         if (dialTarget != null && !dialTarget.setting.editableIn(mode)) dial = null
+    }
+
+    val ringFixOffer by vm.ringFixOffer.collectAsStateWithLifecycle()
+    if (ringFixOffer) {
+        AlertDialog(
+            onDismissRequest = vm::dismissRingFix,
+            title = { Text("Lens ring may be locked") },
+            text = {
+                Text(
+                    "Autofocus has run, and the M1 then locks the lens ring in manual focus until it is restarted. " +
+                        "I can reset the connection to unlock it. The live view drops and comes back in under a minute.",
+                )
+            },
+            confirmButton = { TextButton(onClick = vm::resetLensLink) { Text("Reset now") } },
+            dismissButton = { TextButton(onClick = vm::dismissRingFix) { Text("Not now") } },
+        )
     }
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE

@@ -580,6 +580,30 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private var afWarnedOn: CameraHttp? = null
 
+    private val _ringFixOffer = MutableStateFlow(false)
+
+    /** True when MF was chosen after autofocus, so the lens ring is probably dead and a reset can be offered. */
+    val ringFixOffer: StateFlow<Boolean> = _ringFixOffer
+
+    fun dismissRingFix() { _ringFixOffer.value = false }
+
+    /**
+     * Brings the lens ring back by resetting the link to the camera. Found by testing: with remote control stopped,
+     * the "read camera config" command (RCGetCameraCfg) makes the camera hang and drop its Wi-Fi, which behaves like
+     * a restart and frees the ring. The app then reconnects on its own, which takes under a minute.
+     */
+    fun resetLensLink() {
+        val c = connection ?: return
+        _ringFixOffer.value = false
+        viewModelScope.launch {
+            _messages.tryEmit("Resetting the camera link. The live view comes back in under a minute")
+            runCatching { stopLiveView(); c.http.stopRemote() }
+            delay(1_000)
+            // This is expected to time out: the camera stops answering and leaves the Wi-Fi network.
+            runCatching { c.http.command("command" to "RCGetCameraCfg", timeoutMs = 12_000) }
+        }
+    }
+
     fun set(setting: CameraSetting, value: String) {
         val c = connection ?: return
         if (setting == CameraSetting.FOCUS) warnAboutLensRing(c.http, _status.value["FocusMode"], value)
@@ -596,7 +620,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun warnAboutLensRing(http: CameraHttp, from: String?, to: String) {
         if (to == "MF" && http.focusRuns > 0) {
-            _messages.tryEmit("Autofocus has run, so the lens ring may not work now. If it doesn't, restart the camera")
+            _ringFixOffer.value = true
         } else if (from == "MF" && to != "MF" && afWarnedOn !== http) {
             afWarnedOn = http
             _messages.tryEmit("Heads up: once autofocus runs, the lens ring stays dead in MF until the camera restarts")

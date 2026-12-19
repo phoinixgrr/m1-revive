@@ -85,7 +85,11 @@ has run in S-AF or C-AF. After that the ring (and `RCMFAdjust`) does nothing in 
 Switching modes alone is safe. Found by testing on firmware 3.2-int: a single tap-to-focus before going back to MF is
 enough, no photo needed. None of these brought the ring back: re-selecting MF, going through C-AF, `RCMFAdjust`,
 the shutter, or stopping and restarting remote control (also done before entering MF). The original app's command
-list has nothing that releases focus. M1 Revive warns when MF follows an autofocus run.
+list has nothing that releases focus.
+
+**What does:** with remote control stopped, `RCGetCameraCfg`. The camera stops answering (the request times out),
+then leaves its Wi-Fi network a few seconds later and comes back after the phone reconnects. That is effectively a
+soft restart, and the ring works again afterwards. M1 Revive offers to do this when MF follows an autofocus run.
 
 ## 4. Live view (UDP 54321)
 
