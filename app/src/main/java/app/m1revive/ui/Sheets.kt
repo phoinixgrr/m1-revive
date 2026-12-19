@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -153,7 +154,7 @@ internal fun ScenesSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
                 Scenes.builtIn.forEach { SceneCard(it, onClick = { vm.applyScene(it); onDismiss() }, onDelete = null) }
                 custom.forEach { SceneCard(it, onClick = { vm.applyScene(it); onDismiss() }, onDelete = { vm.deleteScene(it) }) }
             }
@@ -178,10 +179,10 @@ internal fun ScenesSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SceneCard(scene: Scene, onClick: () -> Unit, onDelete: (() -> Unit)?) {
+private fun FlowRowScope.SceneCard(scene: Scene, onClick: () -> Unit, onDelete: (() -> Unit)?) {
     Column(
         Modifier
-            .width(150.dp)
+            .weight(1f)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
@@ -216,12 +217,12 @@ internal fun CameraMenuSheet(status: Map<String, String>, mode: String?, onPick:
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Camera menu", style = MaterialTheme.typography.titleLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
                 items.forEach { s ->
                     val enabled = s.editableIn(mode)
                     Column(
                         Modifier
-                            .width(150.dp)
+                            .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable(enabled = enabled) { onPick(s) }

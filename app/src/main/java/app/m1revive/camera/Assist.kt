@@ -32,6 +32,8 @@ internal fun assistOverlay(src: Bitmap, peaking: Boolean, zebra: Boolean, peakCo
         }
     }
     if (peaking) {
+        // Edge strength first, then keep only the ridge of each edge so lines stay thin.
+        val mag = IntArray(px.size)
         for (y in 1 until ASSIST_H - 1) {
             val r = y * ASSIST_W
             for (x in 1 until ASSIST_W - 1) {
@@ -40,7 +42,18 @@ internal fun assistOverlay(src: Bitmap, peaking: Boolean, zebra: Boolean, peakCo
                     (luma[i - ASSIST_W - 1] + 2 * luma[i - 1] + luma[i + ASSIST_W - 1])
                 val gy = (luma[i + ASSIST_W - 1] + 2 * luma[i + ASSIST_W] + luma[i + ASSIST_W + 1]) -
                     (luma[i - ASSIST_W - 1] + 2 * luma[i - ASSIST_W] + luma[i - ASSIST_W + 1])
-                if (kotlin.math.abs(gx) + kotlin.math.abs(gy) >= PEAK_THRESHOLD) out[i] = peakColor
+                mag[i] = kotlin.math.abs(gx) + kotlin.math.abs(gy)
+            }
+        }
+        for (y in 2 until ASSIST_H - 2) {
+            val r = y * ASSIST_W
+            for (x in 2 until ASSIST_W - 2) {
+                val i = r + x
+                val m = mag[i]
+                if (m < PEAK_THRESHOLD) continue
+                val ridgeX = m >= mag[i - 1] && m >= mag[i + 1]
+                val ridgeY = m >= mag[i - ASSIST_W] && m >= mag[i + ASSIST_W]
+                if (ridgeX || ridgeY) out[i] = peakColor
             }
         }
     }
@@ -49,4 +62,4 @@ internal fun assistOverlay(src: Bitmap, peaking: Boolean, zebra: Boolean, peakCo
 
 private const val ZEBRA_LEVEL = 240 // of 255
 private const val ZEBRA_STRIPE = 0xD9000000.toInt()
-private const val PEAK_THRESHOLD = 150 // Sobel magnitude, of about 1020 at most
+private const val PEAK_THRESHOLD = 380 // Sobel magnitude, of about 1020 at most

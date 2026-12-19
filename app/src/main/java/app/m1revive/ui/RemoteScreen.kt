@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -167,15 +169,15 @@ private fun Controls(
 ) {
     val hintSeen by vm.prefs.swipeHintSeen.flow.collectAsStateWithLifecycle()
     Column(
-        modifier.padding(horizontal = if (landscape) 12.dp else 12.dp, vertical = if (landscape) 6.dp else 10.dp),
-        verticalArrangement = if (landscape) Arrangement.SpaceBetween else Arrangement.spacedBy(10.dp),
+        modifier.padding(horizontal = if (landscape) 8.dp else 12.dp, vertical = if (landscape) 6.dp else 10.dp),
+        verticalArrangement = if (landscape) Arrangement.spacedBy(6.dp, Alignment.CenterVertically) else Arrangement.spacedBy(10.dp),
     ) {
         // ---- Exposure tiles: tap for the list, swipe up or down to step ----
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (landscape) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     exposureSettings.forEach { s ->
-                        ExposureTile(vm, s, status, mode, onTap = { onPick(s) }, modifier = Modifier.width(88.dp))
+                        ExposureTile(vm, s, status, mode, onTap = { onPick(s) }, modifier = Modifier.width(80.dp), compact = true)
                     }
                 }
             } else {
@@ -195,11 +197,15 @@ private fun Controls(
         }
 
         // ---- Tools ----
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PillButton("Assist", assistOn, { onSheet(RemoteSheet.ASSIST) }, Modifier.weight(1f))
-            PillButton("Shooting", shootingOn, { onSheet(RemoteSheet.MODES) }, Modifier.weight(1f))
-            PillButton("Scenes", false, { onSheet(RemoteSheet.SCENES) }, Modifier.weight(1f))
-            PillButton("Menu", false, { onSheet(RemoteSheet.MENU) }, Modifier.weight(1f))
+        val pills = listOf(
+            Triple("Assist", assistOn, RemoteSheet.ASSIST), Triple("Shooting", shootingOn, RemoteSheet.MODES),
+            Triple("Scenes", false, RemoteSheet.SCENES), Triple("Menu", false, RemoteSheet.MENU),
+        )
+        // Four across in portrait; two by two in landscape, where the column is narrow.
+        pills.chunked(if (landscape) 2 else 4).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { (label, on, target) -> PillButton(label, on, { onSheet(target) }, Modifier.weight(1f), height = if (landscape) 38.dp else 44.dp) }
+            }
         }
 
         if (!landscape) Box(Modifier.weight(1f))
@@ -218,6 +224,7 @@ private fun ExposureTile(
     mode: String?,
     onTap: () -> Unit,
     modifier: Modifier,
+    compact: Boolean = false,
 ) {
     val enabled = setting.editableIn(mode)
     val current = status[setting.statusKey]
@@ -275,8 +282,10 @@ private fun ExposureTile(
                     }
                 }
             }
+            .heightIn(min = if (compact) 62.dp else 76.dp)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Text(setting.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         Text(
@@ -292,10 +301,10 @@ private fun ExposureTile(
 }
 
 @Composable
-private fun PillButton(text: String, active: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun PillButton(text: String, active: Boolean, onClick: () -> Unit, modifier: Modifier, height: androidx.compose.ui.unit.Dp = 44.dp) {
     Box(
         modifier
-            .height(44.dp)
+            .height(height)
             .clip(RoundedCornerShape(22.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick),
@@ -312,7 +321,7 @@ private fun PillButton(text: String, active: Boolean, onClick: () -> Unit, modif
 private fun ShutterRow(vm: CameraViewModel, shooting: Boolean, sequenceActive: Boolean, onOpenPhotos: () -> Unit, modifier: Modifier) {
     val lastShot by vm.lastShot.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(min = 90.dp), contentAlignment = Alignment.Center) {
         Box(
             Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(56.dp).clip(CircleShape)
                 .border(1.5.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
@@ -347,7 +356,7 @@ private fun ShutterButton(busy: Boolean, onClick: () -> Unit) {
     val press by animateFloatAsState(if (pressed) 0.92f else 1f, label = "shutter")
     Box(
         Modifier
-            .size(84.dp)
+            .requiredSize(84.dp)
             .scale(press)
             .clip(CircleShape)
             .border(4.dp, Color.White, CircleShape)
@@ -363,7 +372,7 @@ private fun ShutterButton(busy: Boolean, onClick: () -> Unit) {
 @Composable
 private fun StopButton(onClick: () -> Unit) {
     Box(
-        Modifier.size(84.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).clickable(onClick = onClick),
+        Modifier.requiredSize(84.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(30.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFFF5252)))

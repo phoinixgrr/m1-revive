@@ -423,6 +423,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun hasLocationPermission(): Boolean = geotagger.hasPermission()
+
     /** Applies a scene's settings one after another (mode first). */
     fun applyScene(scene: Scene) {
         val c = connection ?: return
