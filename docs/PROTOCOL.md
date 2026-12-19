@@ -80,16 +80,15 @@ handles one request at a time.
 
 Firmware upload commands (`UpdateFW`, `UpdateLenFW`) exist. **Don't use them.**
 
-**The lens ring dies after autofocus.** With the LUMIX G 25/F1.7 the focus ring works in MF, until an `RCDoFocus`
-has run in S-AF or C-AF. After that the ring (and `RCMFAdjust`) does nothing in MF until the camera is power-cycled.
-Switching modes alone is safe. Found by testing on firmware 3.2-int: a single tap-to-focus before going back to MF is
-enough, no photo needed. None of these brought the ring back: re-selecting MF, going through C-AF, `RCMFAdjust`,
-the shutter, or stopping and restarting remote control (also done before entering MF). The original app's command
-list has nothing that releases focus.
-
-**What does:** with remote control stopped, `RCGetCameraCfg`. The camera stops answering (the request times out),
-then leaves its Wi-Fi network a few seconds later and comes back after the phone reconnects. That is effectively a
-soft restart, and the ring works again afterwards. M1 Revive offers to do this when MF follows an autofocus run.
+**The lens ring dies after autofocus.** With the LUMIX G 25/F1.7 the focus ring works in MF, until the camera has
+autofocused while connected. After that the ring (and `RCMFAdjust`) does nothing in MF until the camera is power-cycled.
+Switching modes alone is safe. Found by testing on firmware 3.2-int, and the original YI app (3.1.6) behaves the same,
+so this is a firmware bug. None of these brought the ring back: re-selecting MF, going through C-AF, `RCMFAdjust`,
+`RCCancelShooting`/`RCCancelShooting1`, the shutter, changing aperture or dial mode, or stopping and restarting remote
+control. The firmware's command table has no other focus command (only `RCDoFocus`, `RCFocusModeSet`, `RCMFAdjust`),
+and `RCFocusModeSet` rejects the fourth focus mode it lists, `MF+PF` (HTTP 404). `RCGetCameraCfg`, which the original
+app sends, is not in the firmware's table: once it hung the camera into a restart (which revived the ring), once it
+returned 404. To use the ring, set MF before any autofocus, or restart the camera.
 
 ## 4. Live view (UDP 54321)
 
