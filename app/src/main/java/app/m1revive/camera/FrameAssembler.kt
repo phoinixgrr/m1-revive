@@ -25,7 +25,7 @@ class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFl
     private var stale = 0
 
     // Counters for the live-view stats log.
-    var packets = 0; var completed = 0; var gapDrops = 0; var lastCount = 0
+    var packets = 0; var completed = 0; var gapDrops = 0; var partials = 0; var lastCount = 0
 
     /** Returns a complete frame body, or null if more packets are needed. */
     fun accept(packet: ByteArray, size: Int): Frame? {
@@ -63,7 +63,7 @@ class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFl
         frame.parts[index] = packet.copyOfRange(12, size)
         frame.received++
         frame.bytes += payload
-        if (frame.received < frame.parts.size) return null
+        if (frame.received < frame.parts.size) return partialBefore(frame)
 
         // Complete: drop it and every older frame still waiting for packets.
         while (true) {
@@ -81,6 +81,41 @@ class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFl
             at += p.size
         }
         return split(body, 0, body.size)
+    }
+
+    /**
+     * The camera sends frames one after another, so once a newer frame is well under way, an
+     * older one still missing a packet has lost it. Its packets up to the first gap still decode
+     * to the top of the picture; hand that out rather than skip the frame.
+     */
+    private fun partialBefore(newer: Pending): Frame? {
+        if (newer.received < PARTIAL_AFTER_PACKETS) return null
+        val old = pending.firstOrNull() ?: return null
+        if (old === newer) return null
+        var n = 0
+        var bytes = 0
+        while (n < old.parts.size) {
+            val p = old.parts[n] ?: break
+            bytes += p.size
+            n++
+        }
+        // Drop it and anything else older than [newer]; it can't complete any more.
+        while (pending.first() !== newer) pending.removeFirst()
+        lastDelivered = old.id
+        if (bytes < M1.FRAME_HEADER_SIZE + MIN_PARTIAL_JPEG) {
+            gapDrops++
+            return null
+        }
+        partials++
+        val body = ByteArray(bytes + 2)
+        var at = 0
+        for (i in 0 until n) {
+            old.parts[i]!!.copyInto(body, at)
+            at += old.parts[i]!!.size
+        }
+        body[at] = 0xFF.toByte() // end-of-image marker so the decoder stops cleanly
+        body[at + 1] = 0xD9.toByte()
+        return split(body, 0, body.size)?.let { Frame(it.status, it.jpeg, partial = true) }
     }
 
     private fun fromRtp(packet: ByteArray, size: Int): Frame? {
@@ -103,9 +138,13 @@ class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFl
         return Frame(status, data.copyOfRange(jpegStart, start + len))
     }
 
-    class Frame(val status: Map<String, String>, val jpeg: ByteArray)
+    /** [partial]: only the top of the picture is valid (a packet was lost). */
+    class Frame(val status: Map<String, String>, val jpeg: ByteArray, val partial: Boolean = false)
 
     companion object {
+        private const val PARTIAL_AFTER_PACKETS = 3
+        private const val MIN_PARTIAL_JPEG = 4096
+
         fun int32(b: ByteArray, o: Int): Int =
             ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
                 ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)

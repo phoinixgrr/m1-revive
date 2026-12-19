@@ -35,6 +35,19 @@ internal fun luminanceHistogram(src: Bitmap): IntArray {
     return bins
 }
 
+/**
+ * Rows at the top of a truncated JPEG that hold picture. The decoder fills the rows it had no
+ * data for with a single colour; scan up from the bottom for the first row that differs, and
+ * leave out one more MCU row (8 px), which may be half-decoded.
+ */
+internal fun validRows(b: Bitmap): Int {
+    val fill = b.getPixel(0, b.height - 1)
+    val xs = IntArray(16) { (it * (b.width - 1)) / 15 }
+    var y = b.height - 1
+    while (y >= 0 && xs.all { b.getPixel(it, y) == fill }) y--
+    return ((y + 1) / 8 * 8 - 8).coerceAtLeast(0)
+}
+
 /** Receives the camera's UDP live-view stream while remote control is on. */
 class LiveViewReceiver(private val network: Network?) {
     private val _frame = MutableStateFlow<LiveFrame?>(null)
@@ -91,16 +104,28 @@ class LiveViewReceiver(private val network: Network?) {
                 val t = SystemClock.uptimeMillis()
                 if (t - statsAt >= 2_000) {
                     val s = (t - statsAt) / 1000f
-                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d complete/s=%.1f gapDrops/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f".format(
-                        assembler.packets / s, assembler.lastCount, assembler.completed / s, assembler.gapDrops / s,
+                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d frames/s=%.1f (partial %.1f) lost/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f".format(
+                        assembler.packets / s, assembler.lastCount, assembler.completed / s + assembler.partials / s, assembler.partials / s, assembler.gapDrops / s,
                         decoded / s, if (decoded > 0) decodeNs / decoded / 1e6 else 0.0, bytes / s / 1024))
-                    assembler.packets = 0; assembler.completed = 0; assembler.gapDrops = 0
+                    assembler.packets = 0; assembler.completed = 0; assembler.gapDrops = 0; assembler.partials = 0
                     decoded = 0; decodeNs = 0; bytes = 0; statsAt = t
                 }
                 val frame = assembler.accept(packet.data, packet.length) ?: continue
                 if (frame.status.isNotEmpty()) _status.value = frame.status
                 val t0 = System.nanoTime()
-                val bitmap = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size, options) ?: continue
+                val decodedBmp = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size, options) ?: continue
+                val bitmap = if (frame.partial) {
+                    val prev = _frame.value?.bitmap
+                    val rows = validRows(decodedBmp)
+                    if (prev == null || prev.width != decodedBmp.width || prev.height != decodedBmp.height || rows <= 0) continue
+                    // Fresh top from this frame, the rest from the previous one.
+                    prev.copy(Bitmap.Config.ARGB_8888, true).also { out ->
+                        android.graphics.Canvas(out).drawBitmap(
+                            decodedBmp, android.graphics.Rect(0, 0, out.width, rows),
+                            android.graphics.Rect(0, 0, out.width, rows), null,
+                        )
+                    }
+                } else decodedBmp
                 decodeNs += System.nanoTime() - t0
                 decoded++
                 val now = SystemClock.uptimeMillis()

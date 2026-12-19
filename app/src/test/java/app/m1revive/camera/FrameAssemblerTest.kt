@@ -94,4 +94,38 @@ class FrameAssemblerTest {
         for (id in 1..400) shown += asm.feed(packets(id, body(), 700)).size
         assertEquals(true, shown > 300)
     }
+
+    private fun bigBody(): ByteArray {
+        val header = ByteArray(M1.FRAME_HEADER_SIZE)
+        """{"BatteryLevel":"55"}""".toByteArray().copyInto(header)
+        return header + ByteArray(12_000) { (it % 200 + 1).toByte() }
+    }
+
+    @Test fun lostPacketGivesPartialFrameWhenNextFrameIsUnderWay() {
+        val asm = FrameAssembler()
+        val a = packets(30, bigBody(), 1000) // 15 packets
+        val b = packets(31, bigBody(), 1000)
+        assertEquals(0, asm.feed(a.filterIndexed { i, _ -> i != 10 }).size)
+        val out = asm.feed(b.take(3))
+        assertEquals(1, out.size)
+        val f = out.single()
+        assertEquals(true, f.partial)
+        assertEquals("55", f.status["BatteryLevel"])
+        // Packets 0..9 = 10 000 bytes, minus the 2048-byte status block, plus an end marker.
+        assertEquals(10_000 - M1.FRAME_HEADER_SIZE + 2, f.jpeg.size)
+        assertEquals(0xD9.toByte(), f.jpeg.last())
+        // The rest of the newer frame still completes normally.
+        val rest = asm.feed(b.drop(3))
+        assertEquals(1, rest.size)
+        assertEquals(false, rest.single().partial)
+    }
+
+    @Test fun packetLostTooEarlyGivesNoPartial() {
+        val asm = FrameAssembler()
+        val a = packets(40, bigBody(), 1000)
+        val b = packets(41, bigBody(), 1000)
+        asm.feed(a.filterIndexed { i, _ -> i != 3 }) // only ~3 kB before the gap: not worth showing
+        assertEquals(0, asm.feed(b.take(3)).size)
+        assertEquals(1, asm.feed(b.drop(3)).size)
+    }
 }
