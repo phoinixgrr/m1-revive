@@ -1,5 +1,8 @@
 package app.m1revive.ui
 
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.FilterQuality
@@ -284,10 +287,25 @@ private fun StatusOverlay(battery: String?, shotsLeft: String?, fps: () -> Float
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         val style = MaterialTheme.typography.labelMedium
-        Text(battery?.let { "Battery $it%" } ?: "", style = style, color = Color.White)
-        Text(shotsLeft?.let { "$it shots left" } ?: "", style = style, color = Color.White)
+        if (battery != null) StatChip("Battery ", "$battery%", "", NeonGreen) else Spacer(Modifier)
+        if (shotsLeft != null) StatChip("", shotsLeft, " shots left", Amber) else Spacer(Modifier)
         Text(fps()?.takeIf { it > 0 }?.let { "%.0f fps".format(it) } ?: "", style = style, color = Color.White.copy(alpha = 0.6f))
     }
+}
+
+/** A readout on a dark chip: the words in white, the number in [color] and bold, so it stands out. */
+@Composable
+private fun StatChip(before: String, value: String, after: String, color: Color) {
+    Text(
+        buildAnnotatedString {
+            append(before)
+            withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(value) }
+            append(after)
+        },
+        style = MaterialTheme.typography.labelMedium,
+        color = Color.White,
+        modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

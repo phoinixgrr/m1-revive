@@ -89,6 +89,7 @@ class LiveViewReceiver(private val network: Network?) {
             val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
             var fps = 0f
             var last = 0L
+            var shownInWindow = 0
             var statsAt = SystemClock.uptimeMillis()
             var decodeNs = 0L
             var decoded = 0
@@ -129,11 +130,16 @@ class LiveViewReceiver(private val network: Network?) {
                 decodeNs += System.nanoTime() - t0
                 decoded++
                 val now = SystemClock.uptimeMillis()
-                if (last != 0L) {
-                    val instant = 1000f / (now - last).coerceAtLeast(1)
-                    fps = if (fps == 0f) instant else fps * 0.9f + instant * 0.1f
+                // Frames per second over the last second or so; averaging per-frame gaps overstates
+                // the rate when frames arrive in quick pairs.
+                if (last == 0L) last = now
+                shownInWindow++
+                if (now - last >= 1_000) {
+                    val measured = shownInWindow * 1000f / (now - last)
+                    fps = if (fps == 0f) measured else fps * 0.5f + measured * 0.5f
+                    last = now
+                    shownInWindow = 0
                 }
-                last = now
                 lastFrameAt = now
                 val histogram = if (computeHistogram) luminanceHistogram(bitmap) else null
                 _frame.value = LiveFrame(bitmap, now, fps, histogram)

@@ -12,6 +12,9 @@ import androidx.compose.ui.unit.dp
 
 val Amber = Color(0xFFFFB020)
 
+/** Fluorescent (phosphor) green, used for the battery readout so it stands out. */
+val NeonGreen = Color(0xFF39FF14)
+
 private val scheme = darkColorScheme(
     primary = Amber,
     onPrimary = Color(0xFF1A1200),
