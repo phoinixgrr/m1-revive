@@ -53,6 +53,9 @@ internal fun validRows(b: Bitmap): Int {
 }
 
 /** Receives the camera's UDP live-view stream while remote control is on. */
+/** Shown in the stats log so experiments can be told apart. Set by the view model. */
+@Volatile var keepAliveTag = 0
+
 class LiveViewReceiver(private val network: Network?) {
     private val _frame = MutableStateFlow<LiveFrame?>(null)
     val frame: StateFlow<LiveFrame?> = _frame
@@ -152,10 +155,10 @@ class LiveViewReceiver(private val network: Network?) {
                 if (t - statsAt >= 2_000) {
                     val s = (t - statsAt) / 1000f
                     val st = _status.value
-                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d frames/s=%.1f (partial %.1f) lost/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f shutter=%s iso=%s/%s".format(
+                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d frames/s=%.1f (partial %.1f) lost/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f shutter=%s iso=%s/%s ka=%d".format(
                         assembler.packets / s, assembler.lastCount, assembler.completed / s + assembler.partials / s, assembler.partials / s, assembler.gapDrops / s,
                         decoded / s, if (decoded > 0) decodeNs / decoded / 1e6 else 0.0, bytes / s / 1024,
-                        st["ShutterSpeed"], st["ISO"], st["ISOAutoValue"]))
+                        st["ShutterSpeed"], st["ISO"], st["ISOAutoValue"], keepAliveTag))
                     assembler.packets = 0; assembler.completed = 0; assembler.gapDrops = 0; assembler.partials = 0
                     decoded = 0; decodeNs = 0; bytes = 0; statsAt = t
                 }

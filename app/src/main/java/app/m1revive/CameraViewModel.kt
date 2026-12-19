@@ -10,6 +10,7 @@ import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.m1revive.camera.BleException
+import app.m1revive.camera.keepAliveTag
 import app.m1revive.camera.CameraConnection
 import app.m1revive.camera.CameraConnector
 import app.m1revive.camera.FaceBox
@@ -141,6 +142,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val sessionJobs = mutableListOf<Job>()
     private val liveJobs = mutableListOf<Job>()
     private var remoteWanted = false
+
+    /** Debug experiment: 0 off, 1 GetCameraStatus every 1 s, 2 RCStartRemoteCtl every 3 s, during live view. */
+    @Volatile var keepAliveMode = 0
 
     // Auto-connect: while the app is in the foreground and not connected, wait for the paired
     // camera's Bluetooth advertising and connect when it appears.
@@ -510,14 +514,27 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         liveJobs += viewModelScope.launch {
             // Start remote control, and kick it again if frames stop (the camera can drop it).
             var lastKick = 0L
+            var lastKeepAlive = 0L
             while (isActive && live === receiver) {
                 val now = SystemClock.uptimeMillis()
                 val stale = now - receiver.lastFrameAt > 4_000
                 if (stale && now - lastKick > 4_000) {
                     lastKick = now
+                    Log.i("M1KeepAlive", "watchdog restart (no frames for 4 s)")
                     runCatching { c.http.startRemote() }.onFailure { Log.w(TAG, "RCStartRemoteCtl failed", it) }
+                } else when (keepAliveMode) {
+                    // Experiment: does talking to the camera keep the stream at full rate?
+                    1 -> if (now - lastKeepAlive >= 1_000) {
+                        lastKeepAlive = now
+                        runCatching { c.http.status() }
+                    }
+                    2 -> if (now - lastKeepAlive >= 3_000) {
+                        lastKeepAlive = now
+                        lastKick = now
+                        runCatching { c.http.startRemote() }
+                    }
                 }
-                delay(1_000)
+                delay(if (keepAliveMode == 1) 250 else 1_000)
             }
         }
     }
@@ -611,6 +628,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         CANCEL("Cancel shooting", "RCCancelShooting"),
         CANCEL1("Cancel shooting (variant)", "RCCancelShooting1"),
         MF_PF("Focus mode MF+PF", "A fourth focus mode found in the firmware"),
+        KA_OFF("Live view keepalive: off", "Default"),
+        KA_STATUS("Live view keepalive: status every 1 s", "GetCameraStatus while live view runs"),
+        KA_RESTART("Live view keepalive: restart every 3 s", "RCStartRemoteCtl while live view runs"),
         APERTURE("Change aperture and back", "Makes the camera talk to the lens again"),
         DIAL("Change exposure mode and back", "P, then your mode again"),
         REMOTE("Stop remote control, wait 4 s, start", "A slower restart than leaving the app"),
@@ -625,6 +645,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 when (f) {
                     LensFix.CANCEL -> http.command("command" to "RCCancelShooting")
                     LensFix.CANCEL1 -> http.command("command" to "RCCancelShooting1")
+                    LensFix.KA_OFF -> { keepAliveMode = 0; keepAliveTag = 0 }
+                    LensFix.KA_STATUS -> { keepAliveMode = 1; keepAliveTag = 1 }
+                    LensFix.KA_RESTART -> { keepAliveMode = 2; keepAliveTag = 2 }
                     LensFix.MF_PF -> {
                         // Control first: plain MF is known to work, so a failure here means the state is wrong, not the mode.
                         val control = runCatching { http.command("command" to "RCFocusModeSet", "FocusMode" to "MF") }
@@ -655,7 +678,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     LensFix.ALL -> {
                         for (g in LensFix.entries) {
-                            if (g == LensFix.ALL || g == LensFix.MF_PF) continue
+                            if (g == LensFix.ALL || g == LensFix.MF_PF || g.name.startsWith("KA_")) continue
                             run(g)
                             delay(2_000)
                         }
