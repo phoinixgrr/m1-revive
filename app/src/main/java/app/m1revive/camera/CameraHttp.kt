@@ -191,6 +191,7 @@ object Json {
             '<' -> append("%3C")
             '>' -> append("%3E")
             '#' -> append("%23")
+            '+' -> append("%2B") // the camera's server reads a bare + as a space
             else -> append(ch)
         }
     }

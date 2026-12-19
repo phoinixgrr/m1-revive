@@ -626,6 +626,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     LensFix.CANCEL -> http.command("command" to "RCCancelShooting")
                     LensFix.CANCEL1 -> http.command("command" to "RCCancelShooting1")
                     LensFix.MF_PF -> {
+                        // Control first: plain MF is known to work, so a failure here means the state is wrong, not the mode.
+                        val control = runCatching { http.command("command" to "RCFocusModeSet", "FocusMode" to "MF") }
+                        Log.i("M1Exp", "control RCFocusModeSet MF -> $control")
+                        delay(1_000)
                         val reply = http.command("command" to "RCFocusModeSet", "FocusMode" to "MF+PF")
                         Log.i("M1Exp", "RCFocusModeSet MF+PF -> $reply")
                         delay(1_500)
