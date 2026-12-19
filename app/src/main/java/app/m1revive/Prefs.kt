@@ -26,8 +26,32 @@ class Prefs(context: Context) {
     private fun int(key: String, default: Int) =
         Pref(key, default, { k, d -> sp.getInt(k, d) }, { k, v -> sp.edit().putInt(k, v).apply() })
 
-    val grid = bool("grid", false)
+    private fun str(key: String, default: String) =
+        Pref(key, default, { k, d -> sp.getString(k, d) ?: d }, { k, v -> sp.edit().putString(k, v).apply() })
+
+    /** Index into [GridStyle]; the older on/off switch becomes "thirds". */
+    val gridStyle = int("grid_style", if (sp.getBoolean("grid", false)) 1 else 0)
     val histogram = bool("histogram", false)
+
+    /** Live-view assists. */
+    val peaking = bool("peaking", false)
+    val zebra = bool("zebra", false)
+    val peakColor = int("peak_color", 0)
+
+    /** The system shutter click when a remote shot is taken. */
+    val shutterSound = bool("shutter_sound", true)
+
+    /** Write the phone's location into photos saved to the phone (the camera has no GPS). */
+    val geotag = bool("geotag", false)
+
+    /** Keep the screen on while the Remote screen is open. */
+    val keepAwake = bool("keep_awake", true)
+
+    /** Set once the user has swiped an exposure tile, so the hint stops showing. */
+    val swipeHintSeen = bool("swipe_hint_seen", false)
+
+    /** The user's own scenes, as JSON (see [Scenes]). */
+    val scenes = str("scenes", "[]")
     val autoSave = bool("auto_save", false)
 
     /** Connect on its own when the paired camera is switched on near the phone. */

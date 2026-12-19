@@ -82,6 +82,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     val prefs = Prefs(app)
     private val photos = PhotoStore(app)
+    private val geotagger = Geotagger(app)
+    private val shutterClick = android.media.MediaActionSound().apply { load(android.media.MediaActionSound.SHUTTER_CLICK) }
+
+    private val _scenes = MutableStateFlow(Scenes.parse(prefs.scenes.value))
+
+    /** The user's own scenes (the built-in ones are in [Scenes.builtIn]). */
+    val scenes: StateFlow<List<Scene>> = _scenes.asStateFlow()
     private val store = PairingStore(app)
     private val connector = CameraConnector(app, store)
 
@@ -322,12 +329,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         live?.computeHistogram = on
     }
 
+    /** Pushes the peaking / zebra preferences to the running live view. */
+    fun applyAssist() {
+        live?.let {
+            it.peaking = prefs.peaking.value
+            it.zebra = prefs.zebra.value
+            it.peakColor = PEAK_COLORS[prefs.peakColor.value.coerceIn(PEAK_COLORS.indices)]
+        }
+    }
+
     private fun startRemote() {
         val c = connection ?: return
         if (live != null) return
         val receiver = LiveViewReceiver(c.network)
         receiver.computeHistogram = prefs.histogram.value
         live = receiver
+        applyAssist()
         receiver.start(viewModelScope)
         liveJobs += viewModelScope.launch { receiver.frame.collect { if (it != null) _frame.value = it } }
         liveJobs += viewModelScope.launch { receiver.status.collect { if (it.isNotEmpty()) _status.value = it } }
@@ -365,7 +382,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         delay(1_000)
                     }
                     _sequence.value = null
-                    shootOnce(c)
+                    shootOnce(c, click = true)
                 } catch (e: Throwable) {
                     if (e !is CancellationException) _messages.tryEmit("Shutter: ${friendly(e)}")
                 } finally {
@@ -375,7 +392,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            runCatching { shootOnce(c) }.onFailure { if (it !is CancellationException) _messages.tryEmit("Shutter: ${friendly(it)}") }
+            runCatching { shootOnce(c, click = true) }.onFailure { if (it !is CancellationException) _messages.tryEmit("Shutter: ${friendly(it)}") }
         }
     }
 
@@ -386,10 +403,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    private suspend fun shootOnce(c: CameraConnection) {
+    private suspend fun shootOnce(c: CameraConnection, click: Boolean = false) {
         _shooting.value = true
         try {
             c.http.shoot()
+            if (click && prefs.shutterSound.value) shutterClick.play(android.media.MediaActionSound.SHUTTER_CLICK)
         } finally {
             _shooting.value = false
         }
@@ -403,6 +421,36 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.http.set(setting, value) }
                 .onFailure { _messages.tryEmit("${setting.label}: ${friendly(it)}") }
         }
+    }
+
+    /** Applies a scene's settings one after another (mode first). */
+    fun applyScene(scene: Scene) {
+        val c = connection ?: return
+        viewModelScope.launch {
+            var failed = 0
+            for ((setting, value) in Scenes.applyOrder(scene)) {
+                if (setting != CameraSetting.MODE && value !in setting.optionsFor(_status.value)) continue
+                _status.update { it + (setting.statusKey to value) }
+                runCatching { c.http.set(setting, value) }.onFailure { failed++ }
+                delay(120)
+            }
+            _messages.tryEmit(if (failed == 0) "Scene: ${scene.name}" else "Scene ${scene.name}: $failed setting(s) not applied")
+        }
+    }
+
+    /** Saves the camera's current settings under [name] (replacing a scene with the same name). */
+    fun saveScene(name: String) {
+        val clean = name.trim().take(24)
+        if (clean.isEmpty()) return
+        val scene = Scenes.fromStatus(clean, _status.value)
+        _scenes.update { list -> list.filterNot { it.name.equals(clean, ignoreCase = true) } + scene }
+        prefs.scenes.value = Scenes.toJson(_scenes.value)
+        _messages.tryEmit("Saved scene $clean")
+    }
+
+    fun deleteScene(scene: Scene) {
+        _scenes.update { list -> list.filterNot { it.name == scene.name } }
+        prefs.scenes.value = Scenes.toJson(_scenes.value)
     }
 
     fun autoFocus() {
@@ -712,6 +760,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 PhotoStore.copy(input, out, onBytes = { size = it; onBytes(it) }, isCancelled = { cancelSave })
             }
         }
+        if (!isRaw && prefs.geotag.value) {
+            geotagger.fix()?.let { fix -> photos.openReadWrite(uri) { fd -> geotagger.writeTo(fd, fix) } }
+        }
         return uri to size
     }
 
@@ -833,6 +884,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** Peaking colours, in the order the Assist sheet offers them. */
+        val PEAK_COLORS = intArrayOf(0xFF39FF14.toInt(), 0xFFFF3B30.toInt(), 0xFFFFE000.toInt(), 0xFF00E5FF.toInt())
         const val QUICK_SHARE_EDGE = 2048
         const val EDIT_EDGE = 2560
     }

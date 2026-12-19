@@ -39,6 +39,10 @@ class PhotoStore(private val context: Context) {
         }
     }
 
+    /** Opens a published item read-write for in-place metadata edits. */
+    fun <T> openReadWrite(uri: Uri, block: (java.io.FileDescriptor) -> T): T? =
+        runCatching { resolver.openFileDescriptor(uri, "rw")?.use { block(it.fileDescriptor) } }.getOrNull()
+
     fun find(name: String, album: String = ALBUM): Uri? {
         resolver.query(
             collection,

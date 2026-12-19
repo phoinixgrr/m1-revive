@@ -11,8 +11,10 @@
     <!-- Bluetooth LE on Android 10 and 11 -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <!-- BLE scans and Wi-Fi network requests need location on Android 10 to 12 -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+    <!-- BLE scans and Wi-Fi network requests need location on Android 10 to 12. On every version it is
+         also asked for, only if you turn on "Add location to photos" in Settings. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Join the camera's own Wi-Fi network -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
