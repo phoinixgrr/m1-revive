@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -99,6 +100,21 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     val facesState = vm.faces.collectAsStateWithLifecycle()
     val trackState = vm.track.collectAsStateWithLifecycle()
     val motion by vm.motionShutter.collectAsStateWithLifecycle()
+    val ringFixOffer by vm.ringFixOffer.collectAsStateWithLifecycle()
+    if (ringFixOffer) {
+        AlertDialog(
+            onDismissRequest = vm::dismissRingFix,
+            title = { Text("Unlock the lens ring?") },
+            text = {
+                Text(
+                    "Autofocus has run, and after that the M1 ignores the lens ring in manual focus until it restarts. " +
+                        "I can make the camera restart now. The live view drops and comes back in under a minute.",
+                )
+            },
+            confirmButton = { TextButton(onClick = vm::unlockLensRing) { Text("Restart camera") } },
+            dismissButton = { TextButton(onClick = vm::dismissRingFix) { Text("Not now") } },
+        )
+    }
     val status by vm.status.collectAsStateWithLifecycle()
     val shooting by vm.shooting.collectAsStateWithLifecycle()
     val sequence by vm.sequence.collectAsStateWithLifecycle()

@@ -497,7 +497,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startRemote() {
         val c = connection ?: return
-        if (live != null) return
+        if (live != null || resettingOn === c) return
         val receiver = LiveViewReceiver(c.network)
         live = receiver
         applyAssist()
@@ -620,10 +620,57 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun warnAboutLensRing(http: CameraHttp, from: String?, to: String) {
         if (to == "MF" && http.focusRuns > 0) {
-            _messages.tryEmit("Autofocus has run, so the lens ring may not work now. If it doesn't, restart the camera")
+            _ringFixOffer.value = true
         } else if (from == "MF" && to != "MF" && afWarnedOn !== http) {
             afWarnedOn = http
             _messages.tryEmit("Heads up: once autofocus runs, the lens ring stays dead in MF until the camera restarts")
+        }
+    }
+
+    // ---------------- Lens ring unlock ----------------
+
+    private val _ringFixOffer = MutableStateFlow(false)
+
+    /** True when MF was chosen after autofocus: the lens ring is probably locked, so offer [unlockLensRing]. */
+    val ringFixOffer: StateFlow<Boolean> = _ringFixOffer.asStateFlow()
+
+    fun dismissRingFix() { _ringFixOffer.value = false }
+
+    /** The connection a lens-ring unlock is running on; live view stays off meanwhile. */
+    @Volatile private var resettingOn: CameraConnection? = null
+
+    /**
+     * Frees the lens ring by making the camera restart. The firmware has no restart command, but with remote control
+     * stopped, the unknown command RCGetCameraCfg makes it hang, drop its Wi-Fi and come back a few seconds later,
+     * which clears the lock (worked on 2 of 3 tries on 3.2-int; once it answered 404 instead). The app then
+     * reconnects by itself in under a minute. Nothing is written to the camera.
+     */
+    fun unlockLensRing() {
+        val c = connection ?: return
+        _ringFixOffer.value = false
+        if (resettingOn === c) return
+        resettingOn = c
+        viewModelScope.launch {
+            try {
+                _messages.tryEmit("Restarting the camera to free the lens ring. Back in under a minute")
+                stopLiveView()
+                runCatching { c.http.stopRemote() }
+                for (attempt in 1..2) {
+                    delay(if (attempt == 1) 1_000 else 2_000)
+                    val reply = runCatching { c.http.command("command" to "RCGetCameraCfg", timeoutMs = 12_000) }
+                    Log.i(TAG, "lens unlock attempt $attempt -> $reply")
+                    // A failure (timeout or the link dropping) is the camera going down, as hoped.
+                    if (reply.isFailure) break
+                }
+                // When it works the camera leaves the Wi-Fi network and the connection is replaced.
+                delay(10_000)
+                if (connection === c) {
+                    _messages.tryEmit("The camera didn't restart. Switch it off and on to free the lens ring")
+                }
+            } finally {
+                if (resettingOn === c) resettingOn = null
+                if (connection === c && remoteWanted) startRemote()
+            }
         }
     }
 
@@ -633,6 +680,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     enum class LensFix(val label: String, val hint: String) {
         CANCEL("Cancel shooting", "RCCancelShooting"),
         CANCEL1("Cancel shooting (variant)", "RCCancelShooting1"),
+        CFG("Restart test: RCGetCameraCfg", "Unknown command; once made the camera restart. Send from this screen"),
         MF_PF("Focus mode MF+PF", "A fourth focus mode found in the firmware"),
         KA_OFF("Live view keepalive: off", "Default"),
         KA_STATUS("Live view keepalive: status every 1 s", "GetCameraStatus while live view runs"),
@@ -651,6 +699,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 when (f) {
                     LensFix.CANCEL -> http.command("command" to "RCCancelShooting")
                     LensFix.CANCEL1 -> http.command("command" to "RCCancelShooting1")
+                    LensFix.CFG -> {
+                        // As on the one try that worked: remote control off (this screen stops it), then the command.
+                        runCatching { http.stopRemote() }
+                        delay(1_000)
+                        val t0 = SystemClock.uptimeMillis()
+                        val reply = runCatching { http.command("command" to "RCGetCameraCfg", timeoutMs = 12_000) }
+                        Log.i("M1Exp", "RCGetCameraCfg after ${SystemClock.uptimeMillis() - t0} ms -> $reply")
+                    }
                     LensFix.KA_OFF -> { keepAliveMode = 0; keepAliveTag = 0 }
                     LensFix.KA_STATUS -> { keepAliveMode = 1; keepAliveTag = 1 }
                     LensFix.KA_RESTART -> { keepAliveMode = 2; keepAliveTag = 2 }
@@ -684,7 +740,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     LensFix.ALL -> {
                         for (g in LensFix.entries) {
-                            if (g == LensFix.ALL || g == LensFix.MF_PF || g.name.startsWith("KA_")) continue
+                            if (g == LensFix.ALL || g == LensFix.MF_PF || g == LensFix.CFG || g.name.startsWith("KA_")) continue
                             run(g)
                             delay(2_000)
                         }

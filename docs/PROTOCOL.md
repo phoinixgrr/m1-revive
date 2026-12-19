@@ -88,7 +88,10 @@ so this is a firmware bug. None of these brought the ring back: re-selecting MF,
 control. The firmware's command table has no other focus command (only `RCDoFocus`, `RCFocusModeSet`, `RCMFAdjust`),
 and `RCFocusModeSet` rejects the fourth focus mode it lists, `MF+PF` (HTTP 404). `RCGetCameraCfg`, which the original
 app sends, is not in the firmware's table: once it hung the camera into a restart (which revived the ring), once it
-returned 404. To use the ring, set MF before any autofocus, or restart the camera.
+returned 404. Sent from a screen where remote control is stopped (`RCStopRemoteCtl`, wait 1 s, `RCGetCameraCfg`), it
+made the camera hang, drop its Wi-Fi about 6 s later and come back within a minute, with the ring working again, on
+2 of 3 tries (the other answered 404). M1 Revive offers this as "Restart camera" when MF follows autofocus. Otherwise: set MF before any
+autofocus, or power-cycle the camera.
 
 ## 4. Live view (UDP 54321)
 
