@@ -10,12 +10,22 @@ import org.json.JSONObject
  * RTP-framed datagram per frame. Either way the frame body is a 2048-byte NUL-padded JSON status
  * block followed by an 800x600 JPEG.
  */
-class FrameAssembler(maxFrameBytes: Int = 1 shl 20) {
-    private val buffer = ByteArray(maxFrameBytes)
-    private var length = 0
-    private var frameId = -1
-    private var lastPacket = -1
-    private var valid = false
+class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFlight: Int = 4) {
+    /** One frame being collected: its datagram payloads by packet index. */
+    private class Pending(val id: Int, count: Int) {
+        val parts = arrayOfNulls<ByteArray>(count)
+        var received = 0
+        var bytes = 0
+    }
+
+    // Wi-Fi delivers datagrams out of order now and then, so several frames are collected at once
+    // and a packet is placed by its index. Frames older than the last one shown are dropped.
+    private val pending = ArrayDeque<Pending>()
+    private var lastDelivered: Int? = null
+    private var stale = 0
+
+    // Counters for the live-view stats log.
+    var packets = 0; var completed = 0; var gapDrops = 0; var lastCount = 0
 
     /** Returns a complete frame body, or null if more packets are needed. */
     fun accept(packet: ByteArray, size: Int): Frame? {
@@ -27,29 +37,50 @@ class FrameAssembler(maxFrameBytes: Int = 1 shl 20) {
         if (count <= 0 || count > 4096 || index < 0 || index >= count) {
             return fromRtp(packet, size)
         }
+        packets++
+        val last = lastDelivered
+        if (last != null && id - last <= 0) {
+            // A late packet of a frame already shown or skipped. Many in a row mean the camera
+            // restarted its frame numbering, so start over.
+            if (++stale < 200) return null
+            pending.clear()
+            lastDelivered = null
+        }
+        stale = 0
 
-        if (id != frameId) {
-            frameId = id
-            length = 0
-            lastPacket = -1
-            valid = true
+        var frame = pending.firstOrNull { it.id == id }
+        if (frame == null) {
+            if (pending.size >= inFlight) {
+                pending.removeFirst()
+                gapDrops++
+            }
+            frame = Pending(id, count).also { pending.addLast(it) }
+            lastCount = count
         }
-        if (!valid) return null
-        if (index != lastPacket + 1) {
-            valid = false // a datagram was lost: drop this frame, the next one arrives in ~60 ms
-            return null
-        }
+        if (index >= frame.parts.size || frame.parts[index] != null) return null
         val payload = size - 12
-        if (length + payload > buffer.size) {
-            valid = false
-            return null
+        if (frame.bytes + payload > maxFrameBytes) return null
+        frame.parts[index] = packet.copyOfRange(12, size)
+        frame.received++
+        frame.bytes += payload
+        if (frame.received < frame.parts.size) return null
+
+        // Complete: drop it and every older frame still waiting for packets.
+        while (true) {
+            val f = pending.removeFirst()
+            if (f === frame) break
+            gapDrops++
         }
-        System.arraycopy(packet, 12, buffer, length, payload)
-        length += payload
-        lastPacket = index
-        if (index != count - 1) return null
-        valid = false
-        return split(buffer, 0, length)
+        lastDelivered = id
+        stale = 0
+        completed++
+        val body = ByteArray(frame.bytes)
+        var at = 0
+        for (p in frame.parts) {
+            p!!.copyInto(body, at)
+            at += p.size
+        }
+        return split(body, 0, body.size)
     }
 
     private fun fromRtp(packet: ByteArray, size: Int): Frame? {

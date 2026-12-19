@@ -1,5 +1,12 @@
 package app.m1revive.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import app.m1revive.camera.LiveFrame
+import androidx.compose.runtime.State
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AssistChip
@@ -84,7 +91,9 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
         onPauseOrDispose { vm.setRemoteWanted(false) }
     }
 
-    val frame by vm.frame.collectAsStateWithLifecycle()
+    // The live frame is read only inside the small composables below, so a new frame redraws the
+    // picture and the fps counter instead of recomposing the whole screen.
+    val frameState = vm.frame.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     val shooting by vm.shooting.collectAsStateWithLifecycle()
     val sequence by vm.sequence.collectAsStateWithLifecycle()
@@ -128,25 +137,11 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            val f = frame
-            if (f != null) {
-                Image(
-                    bitmap = f.bitmap.asImageBitmap(),
-                    contentDescription = "Live view",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Starting live view…", color = Color.White.copy(alpha = 0.7f))
-                }
-            }
+            LiveImage(frameState)
             if (showGrid) GridOverlay()
-            if (showHistogram) f?.histogram?.let { h ->
-                Histogram(h, Modifier.align(Alignment.BottomEnd).padding(8.dp).size(width = 128.dp, height = 56.dp))
-            }
+            if (showHistogram) LiveHistogram(
+                frameState, Modifier.align(Alignment.BottomEnd).padding(8.dp).size(width = 128.dp, height = 56.dp),
+            )
             sequence?.let { seq ->
                 SequenceBanner(seq, Modifier.align(Alignment.BottomStart).padding(8.dp))
             }
@@ -162,7 +157,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
             StatusOverlay(
                 battery = status["BatteryLevel"],
                 shotsLeft = status["SurplusPhotoCnts"],
-                fps = f?.fps,
+                fps = { frameState.value?.fps },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
@@ -283,7 +278,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
 }
 
 @Composable
-private fun StatusOverlay(battery: String?, shotsLeft: String?, fps: Float?, modifier: Modifier) {
+private fun StatusOverlay(battery: String?, shotsLeft: String?, fps: () -> Float?, modifier: Modifier) {
     Row(
         modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -291,7 +286,7 @@ private fun StatusOverlay(battery: String?, shotsLeft: String?, fps: Float?, mod
         val style = MaterialTheme.typography.labelMedium
         Text(battery?.let { "Battery $it%" } ?: "", style = style, color = Color.White)
         Text(shotsLeft?.let { "$it shots left" } ?: "", style = style, color = Color.White)
-        Text(fps?.takeIf { it > 0 }?.let { "%.0f fps".format(it) } ?: "", style = style, color = Color.White.copy(alpha = 0.6f))
+        Text(fps()?.takeIf { it > 0 }?.let { "%.0f fps".format(it) } ?: "", style = style, color = Color.White.copy(alpha = 0.6f))
     }
 }
 
@@ -481,4 +476,35 @@ private fun formatDuration(seconds: Int): String = when {
     seconds < 60 -> "$seconds s"
     seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
     else -> "${seconds / 3600} h ${(seconds % 3600) / 60} min"
+}
+
+/** Draws the newest live-view frame; reads the frame state only here and in draw. */
+@Composable
+private fun LiveImage(frameState: State<LiveFrame?>) {
+    val f = frameState.value
+    if (f == null) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.height(8.dp))
+            Text("Starting live view…", color = Color.White.copy(alpha = 0.7f))
+        }
+        return
+    }
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Live view" }) {
+        val bmp = frameState.value?.bitmap ?: return@Canvas
+        val scale = minOf(size.width / bmp.width, size.height / bmp.height)
+        val w = (bmp.width * scale).toInt()
+        val h = (bmp.height * scale).toInt()
+        drawImage(
+            bmp.asImageBitmap(),
+            dstOffset = IntOffset(((size.width - w) / 2).toInt(), ((size.height - h) / 2).toInt()),
+            dstSize = IntSize(w, h),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+}
+
+@Composable
+private fun LiveHistogram(frameState: State<LiveFrame?>, modifier: Modifier) {
+    frameState.value?.histogram?.let { Histogram(it, modifier) }
 }

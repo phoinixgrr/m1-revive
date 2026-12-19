@@ -105,6 +105,10 @@ class CameraConnector(private val context: Context, private val store: PairingSt
             onStep(ConnectStep.STARTING)
             val http = CameraHttp(network)
             waitForHttp(http)
+            // Bluetooth and the camera's 2.4 GHz Wi-Fi share a radio: with the BLE link open, live
+            // view stalled to 1-2 fps every few seconds. The camera keeps Wi-Fi up without it, and
+            // the session ending is noticed as the camera's Wi-Fi going away.
+            link.close()
             return CameraConnection(link, wifi, network, http, firmware, lens, creds.ssid, pairing.name)
         } catch (e: Throwable) {
             link.close()

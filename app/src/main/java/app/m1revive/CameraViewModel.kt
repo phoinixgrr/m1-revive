@@ -13,7 +13,6 @@ import app.m1revive.camera.BleException
 import app.m1revive.camera.CameraConnection
 import app.m1revive.camera.CameraConnector
 import app.m1revive.camera.CameraError
-import app.m1revive.camera.CameraEvent
 import app.m1revive.camera.CameraFile
 import app.m1revive.camera.CameraHttp
 import app.m1revive.camera.CameraSetting
@@ -202,12 +201,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun watchSession(c: CameraConnection) {
-        sessionJobs += viewModelScope.launch {
-            c.link.notifications.first { (uuid, value) ->
-                uuid == M1.CAMERA_EVENT && CameraEvent.endsSession(M1.ascii(value))
-            }
-            teardown(ConnState.Failed("The camera ended the connection"))
-        }
         sessionJobs += viewModelScope.launch {
             c.wifi.lost.first { it }
             teardown(ConnState.Failed("Lost the camera's Wi-Fi"))

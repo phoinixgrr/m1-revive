@@ -76,6 +76,10 @@ class LiveViewReceiver(private val network: Network?) {
             val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
             var fps = 0f
             var last = 0L
+            var statsAt = SystemClock.uptimeMillis()
+            var decodeNs = 0L
+            var decoded = 0
+            var bytes = 0L
 
             while (isActive) {
                 try {
@@ -83,9 +87,22 @@ class LiveViewReceiver(private val network: Network?) {
                 } catch (_: SocketTimeoutException) {
                     continue
                 }
+                bytes += packet.length
+                val t = SystemClock.uptimeMillis()
+                if (t - statsAt >= 2_000) {
+                    val s = (t - statsAt) / 1000f
+                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d complete/s=%.1f gapDrops/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f".format(
+                        assembler.packets / s, assembler.lastCount, assembler.completed / s, assembler.gapDrops / s,
+                        decoded / s, if (decoded > 0) decodeNs / decoded / 1e6 else 0.0, bytes / s / 1024))
+                    assembler.packets = 0; assembler.completed = 0; assembler.gapDrops = 0
+                    decoded = 0; decodeNs = 0; bytes = 0; statsAt = t
+                }
                 val frame = assembler.accept(packet.data, packet.length) ?: continue
                 if (frame.status.isNotEmpty()) _status.value = frame.status
+                val t0 = System.nanoTime()
                 val bitmap = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size, options) ?: continue
+                decodeNs += System.nanoTime() - t0
+                decoded++
                 val now = SystemClock.uptimeMillis()
                 if (last != 0L) {
                     val instant = 1000f / (now - last).coerceAtLeast(1)
