@@ -85,6 +85,20 @@ fun SettingsScreen(vm: CameraViewModel) {
             modifier = Modifier.padding(top = 4.dp),
         )
 
+        if (BuildConfig.DEBUG) {
+            Header("Lens ring experiments")
+            Text(
+                "Only in test builds. After an autofocus run the lens ring dies in MF. Send one of these, then try the ring.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CameraViewModel.LensFix.entries.forEach { fix ->
+                OutlinedButton(onClick = { vm.tryLensFix(fix) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Text("${fix.label}  ·  ${fix.hint}", maxLines = 1)
+                }
+            }
+        }
+
         Header("About")
         Text("M1 Revive ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
         Text(

@@ -62,7 +62,7 @@ handles one request at a time.
 | `DeleteFile` | `file_list`: array of paths | |
 | `RCStartRemoteCtl` / `RCStopRemoteCtl` | – | starts/stops live view + remote control |
 | `RCDoShooting` | – | shutter |
-| `RCDoFocus` | `Mode`: `Auto`, or `Manual` with `Posx`, `Posy` on a 720×480 grid | |
+| `RCDoFocus` | `Mode`: `Auto`, or `Manual` with `Posx`, `Posy` on a 720×480 grid | refused with code 1000 while in MF. See the note on the lens ring below |
 | `RCSwitchDialMode` | `DialMode`: `Auto P A S M` | |
 | `RCShutterSpeedSet` | `ShutterSpeed`: `60s` … `1/4000s`, `BULB`, `TIME` | |
 | `RCFNSet` | `Fnumber`: `1.0` … `32` | |
@@ -70,6 +70,7 @@ handles one request at a time.
 | `RCEVSet` | `EV`: `-5.0` … `5.0` in thirds | |
 | `RCWBSet` | `WB`: `Auto Sunny Cloudy Shadow Incandescent` or `2000`…`11500` K | |
 | `RCFocusModeSet` | `FocusMode`: `S-AF C-AF MF` | |
+| `RCMFAdjust` | `Operation`: `NearS NearF FarS FarF` (slow/fast) | For lenses with no focus ring only: the original app shows its near/far control when the status block has `FocusSupport` = `2`. On the LUMIX G 25/F1.7 (`FocusSupport` 0) the camera answers 200 and does nothing |
 | `RCDriveModeSet` | `DriveMode`: `Single Continuous 2SDelay 10SDelay` | |
 | `RCMeteringModeSet` | `MeteringMode`: `Multi CenterWeighted Spot` | |
 | `RCFileFormatSet` | `FileFormat`: `JPG-S/M/L RAW RAWJ-S/M/L` | |
@@ -78,6 +79,13 @@ handles one request at a time.
 | `RCChooseColorMode` | `ColorMode`: `Standard Portrait Vivid NaturalBW HContrastBW` | |
 
 Firmware upload commands (`UpdateFW`, `UpdateLenFW`) exist. **Don't use them.**
+
+**The lens ring dies after autofocus.** With the LUMIX G 25/F1.7 the focus ring works in MF, until an `RCDoFocus`
+has run in S-AF or C-AF. After that the ring (and `RCMFAdjust`) does nothing in MF until the camera is power-cycled.
+Switching modes alone is safe. Found by testing on firmware 3.2-int: a single tap-to-focus before going back to MF is
+enough, no photo needed. None of these brought the ring back: re-selecting MF, going through C-AF, `RCMFAdjust`,
+the shutter, or stopping and restarting remote control (also done before entering MF). The original app's command
+list has nothing that releases focus. M1 Revive warns when MF follows an autofocus run.
 
 ## 4. Live view (UDP 54321)
 

@@ -578,12 +578,91 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { pickUpNewShots(c) }
     }
 
+    private var afWarnedOn: CameraHttp? = null
+
     fun set(setting: CameraSetting, value: String) {
         val c = connection ?: return
+        if (setting == CameraSetting.FOCUS) warnAboutLensRing(c.http, _status.value["FocusMode"], value)
         _status.update { it + (setting.statusKey to value) } // optimistic; next frame confirms
         viewModelScope.launch {
             runCatching { c.http.set(setting, value) }
                 .onFailure { _messages.tryEmit("${setting.label}: ${friendly(it)}") }
+        }
+    }
+
+    /**
+     * After an autofocus run the lens ring stops working in MF until the camera is restarted (found by testing;
+     * the original app behaves the same, and no command we know of undoes it). Say so rather than leave it a mystery.
+     */
+    private fun warnAboutLensRing(http: CameraHttp, from: String?, to: String) {
+        if (to == "MF" && http.focusRuns > 0) {
+            _messages.tryEmit("Autofocus has run, so the lens ring may not work now. If it doesn't, restart the camera")
+        } else if (from == "MF" && to != "MF" && afWarnedOn !== http) {
+            afWarnedOn = http
+            _messages.tryEmit("Heads up: once autofocus runs, the lens ring stays dead in MF until the camera restarts")
+        }
+    }
+
+    // ---------------- Lens ring experiments (debug builds) ----------------
+
+    /** Things to try on a camera whose lens ring has died after autofocus. See docs/PROTOCOL.md. */
+    enum class LensFix(val label: String, val hint: String) {
+        CANCEL("Cancel shooting", "RCCancelShooting"),
+        CANCEL1("Cancel shooting (variant)", "RCCancelShooting1"),
+        CONFIG("Read camera config", "RCGetCameraCfg"),
+        LIVEVIEW("Start live view", "StartLiveview"),
+        APERTURE("Change aperture and back", "Makes the camera talk to the lens again"),
+        DIAL("Change exposure mode and back", "P, then your mode again"),
+        REMOTE("Stop remote control, wait 4 s, start", "A slower restart than leaving the app"),
+        ALL("All of the above, in order", "2 seconds apart"),
+    }
+
+    fun tryLensFix(fix: LensFix) {
+        val c = connection ?: return
+        viewModelScope.launch {
+            suspend fun run(f: LensFix) {
+                val http = c.http
+                when (f) {
+                    LensFix.CANCEL -> http.command("command" to "RCCancelShooting")
+                    LensFix.CANCEL1 -> http.command("command" to "RCCancelShooting1")
+                    LensFix.CONFIG -> http.command("command" to "RCGetCameraCfg")
+                    LensFix.LIVEVIEW -> http.command("command" to "StartLiveview")
+                    LensFix.APERTURE -> {
+                        val now = _status.value["Fnumber"] ?: "1.7"
+                        val other = if (now == "2.0") "2.2" else "2.0"
+                        http.command("command" to "RCFNSet", "Fnumber" to other)
+                        delay(1_000)
+                        http.command("command" to "RCFNSet", "Fnumber" to now)
+                    }
+                    LensFix.DIAL -> {
+                        val now = _status.value["ExposureMode"] ?: "A"
+                        http.command("command" to "RCSwitchDialMode", "DialMode" to if (now == "P") "A" else "P")
+                        delay(1_000)
+                        http.command("command" to "RCSwitchDialMode", "DialMode" to now)
+                    }
+                    LensFix.REMOTE -> {
+                        http.command("command" to "RCStopRemoteCtl")
+                        delay(4_000)
+                        http.command("command" to "RCStartRemoteCtl")
+                    }
+                    LensFix.ALL -> {
+                        for (g in LensFix.entries) {
+                            if (g == LensFix.ALL) continue
+                            run(g)
+                            delay(2_000)
+                        }
+                    }
+                }
+            }
+            try {
+                _messages.tryEmit("Sending: ${fix.label}…")
+                run(fix)
+                _messages.tryEmit("Done: ${fix.label}. Try the ring")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _messages.tryEmit("${fix.label}: ${friendly(e)}")
+            }
         }
     }
 

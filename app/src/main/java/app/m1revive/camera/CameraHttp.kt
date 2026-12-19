@@ -93,11 +93,22 @@ class CameraHttp(private val network: Network?) {
         command("command" to setting.command, setting.param to value)
     }
 
-    suspend fun autoFocus() { command("command" to "RCDoFocus", "Mode" to "Auto") }
+    /**
+     * How many autofocus runs this connection has made. On the M1 an autofocus run leaves the lens ring dead
+     * in MF until the camera is restarted, so the app warns when MF follows one.
+     */
+    @Volatile var focusRuns = 0
+        private set
+
+    suspend fun autoFocus() {
+        command("command" to "RCDoFocus", "Mode" to "Auto")
+        focusRuns++
+    }
 
     /** [x]/[y] are in the camera's 720x480 focus grid. */
     suspend fun focusAt(x: Int, y: Int) {
         command("command" to "RCDoFocus", "Mode" to "Manual", "Posx" to x.toString(), "Posy" to y.toString())
+        focusRuns++
     }
 
     /**
