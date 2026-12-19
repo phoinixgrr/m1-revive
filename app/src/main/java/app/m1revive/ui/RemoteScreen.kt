@@ -26,9 +26,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +58,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,7 +71,15 @@ private val exposureSettings = listOf(
     CameraSetting.MODE, CameraSetting.SHUTTER, CameraSetting.APERTURE, CameraSetting.ISO, CameraSetting.EV,
 )
 
-private enum class RemoteSheet { ASSIST, MODES, SCENES, MENU, TIMELAPSE, BRACKET }
+/** The always-visible picture settings, each a tap away. */
+private val quickSettings = listOf(
+    CameraSetting.WB, CameraSetting.FOCUS, CameraSetting.DRIVE, CameraSetting.METERING, CameraSetting.FORMAT,
+)
+
+private enum class RemoteSheet { ASSIST, MORE, TIMELAPSE, BRACKET }
+
+/** A setting being adjusted on the slider over the picture, with the values it can take. */
+private data class DialTarget(val setting: CameraSetting, val options: List<String>? = null)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,20 +93,29 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     // The live frame is read only inside LivePanel's draw code, so a new frame redraws the picture
     // and the fps counter instead of recomposing the whole screen.
     val frameState = vm.frame.collectAsStateWithLifecycle()
+    val facesState = vm.faces.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     val shooting by vm.shooting.collectAsStateWithLifecycle()
     val sequence by vm.sequence.collectAsStateWithLifecycle()
     val gridIndex by vm.prefs.gridStyle.flow.collectAsStateWithLifecycle()
-    val histogram by vm.prefs.histogram.flow.collectAsStateWithLifecycle()
+    val scope by vm.prefs.scope.flow.collectAsStateWithLifecycle()
     val peaking by vm.prefs.peaking.flow.collectAsStateWithLifecycle()
     val zebra by vm.prefs.zebra.flow.collectAsStateWithLifecycle()
+    val falseColor by vm.prefs.falseColor.flow.collectAsStateWithLifecycle()
+    val faces by vm.prefs.faces.flow.collectAsStateWithLifecycle()
+    val faceAf by vm.faceAf.collectAsStateWithLifecycle()
+    val smile by vm.smileShutter.collectAsStateWithLifecycle()
     val peakIndex by vm.prefs.peakColor.flow.collectAsStateWithLifecycle()
     val keepAwake by vm.prefs.keepAwake.flow.collectAsStateWithLifecycle()
-    val selfTimer by vm.prefs.selfTimer.flow.collectAsStateWithLifecycle()
-    val autoSave by vm.prefs.autoSave.flow.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<RemoteSheet?>(null) }
-    var picking by remember { mutableStateOf<CameraSetting?>(null) }
+    var dial by remember { mutableStateOf<DialTarget?>(null) }
     val mode = status["ExposureMode"]
+
+    // A setting the new mode doesn't allow (shutter in A mode, say) can't stay on the slider.
+    val dialTarget = dial
+    LaunchedEffect(mode, dialTarget) {
+        if (dialTarget != null && !dialTarget.setting.editableIn(mode)) dial = null
+    }
 
     val view = LocalView.current
     DisposableEffect(keepAwake) {
@@ -102,23 +124,51 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     }
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val peakColor = Color(CameraViewModel.PEAK_COLORS[peakIndex.coerceIn(CameraViewModel.PEAK_COLORS.indices)])
-    val grid = GridStyle.entries.getOrElse(gridIndex) { GridStyle.OFF }
+    val assist = AssistUi(
+        peaking = peaking,
+        peakColor = Color(CameraViewModel.PEAK_COLORS[peakIndex.coerceIn(CameraViewModel.PEAK_COLORS.indices)]),
+        zebra = zebra, falseColor = falseColor, scope = scope,
+        grid = GridStyle.entries.getOrElse(gridIndex) { GridStyle.OFF },
+        faces = faces, faceAf = faceAf, smile = smile,
+    )
 
     val live = @Composable { m: Modifier ->
         LivePanel(
-            frameState = frameState, status = status, sequence = sequence, gridStyle = grid,
-            showHistogram = histogram, peaking = peaking, peakColor = peakColor, zebra = zebra,
-            onFocus = vm::focusAt, modifier = m,
+            frameState = frameState, facesState = facesState, status = status, sequence = sequence, assist = assist,
+            onChip = { chip ->
+                when (chip) {
+                    AssistChip.PEAK -> { vm.prefs.peaking.value = !peaking; vm.applyAssist() }
+                    AssistChip.ZEBRA -> { vm.prefs.zebra.value = !zebra; vm.applyAssist() }
+                    AssistChip.FALSE -> vm.setFalseColor(!falseColor)
+                    AssistChip.SCOPE -> vm.setScope((scope + 1) % 3)
+                    AssistChip.GRID -> vm.prefs.gridStyle.value = (gridIndex + 1) % GridStyle.entries.size
+                    AssistChip.FACE -> vm.setFaces(!faces)
+                }
+            },
+            onMore = { sheet = RemoteSheet.ASSIST },
+            onFocus = vm::focusAt,
+            modifier = m,
+            liftBottom = if (dialTarget != null) 58.dp else 0.dp,
+            bottomOverlay = {
+                dialTarget?.let { t ->
+                    DialOverlay(
+                        setting = t.setting,
+                        options = t.options ?: t.setting.optionsFor(status),
+                        current = status[t.setting.statusKey],
+                        onSet = { vm.set(t.setting, it) },
+                        onClose = { dial = null },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(6.dp),
+                    )
+                }
+            },
         )
     }
     val controls = @Composable { m: Modifier ->
         Controls(
             vm = vm, status = status, mode = mode, shooting = shooting, sequenceActive = sequence != null,
-            assistOn = peaking || zebra || histogram || grid != GridStyle.OFF,
-            shootingOn = selfTimer > 0 || autoSave,
-            landscape = landscape, onOpenPhotos = onOpenPhotos,
-            onSheet = { sheet = it }, onPick = { picking = it }, modifier = m,
+            dial = dial, landscape = landscape, onOpenPhotos = onOpenPhotos,
+            onDial = { dial = if (dial?.setting == it.setting && dial?.options == it.options) null else it },
+            onMore = { sheet = RemoteSheet.MORE }, modifier = m,
         )
     }
     if (landscape) {
@@ -135,19 +185,14 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
 
     when (sheet) {
         RemoteSheet.ASSIST -> AssistSheet(vm, onDismiss = { sheet = null })
-        RemoteSheet.MODES -> ModesSheet(
-            vm, busy = sequence != null,
+        RemoteSheet.MORE -> MoreSheet(
+            vm, status, busy = sequence != null,
             onTimeLapse = { sheet = RemoteSheet.TIMELAPSE }, onBracket = { sheet = RemoteSheet.BRACKET },
             onDismiss = { sheet = null },
         )
-        RemoteSheet.SCENES -> ScenesSheet(vm, onDismiss = { sheet = null })
-        RemoteSheet.MENU -> CameraMenuSheet(status, mode, onPick = { sheet = null; picking = it }, onDismiss = { sheet = null })
         RemoteSheet.TIMELAPSE -> TimeLapseSheet(vm, onDismiss = { sheet = null })
         RemoteSheet.BRACKET -> BracketSheet(vm, mode, onDismiss = { sheet = null })
         null -> {}
-    }
-    picking?.let { setting ->
-        OptionSheet(setting, status, onPick = { vm.set(setting, it); picking = null }, onDismiss = { picking = null })
     }
 }
 
@@ -159,69 +204,78 @@ private fun Controls(
     mode: String?,
     shooting: Boolean,
     sequenceActive: Boolean,
-    assistOn: Boolean,
-    shootingOn: Boolean,
+    dial: DialTarget?,
     landscape: Boolean,
     onOpenPhotos: () -> Unit,
-    onSheet: (RemoteSheet) -> Unit,
-    onPick: (CameraSetting) -> Unit,
+    onDial: (DialTarget) -> Unit,
+    onMore: () -> Unit,
     modifier: Modifier,
 ) {
     val hintSeen by vm.prefs.swipeHintSeen.flow.collectAsStateWithLifecycle()
     Column(
         modifier.padding(horizontal = if (landscape) 8.dp else 12.dp, vertical = if (landscape) 6.dp else 10.dp),
-        verticalArrangement = if (landscape) Arrangement.spacedBy(6.dp, Alignment.CenterVertically) else Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 10.dp),
     ) {
-        // ---- Exposure tiles: tap for the list, swipe up or down to step ----
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val tiles = @Composable {
+            // ---- Exposure: tap for the slider, or swipe a value up or down ----
+            val exposure = @Composable { s: CameraSetting, m: Modifier ->
+                ExposureTile(
+                    vm, s, status, mode, highlighted = dial?.setting == s && dial.options == null,
+                    onTap = { onDial(DialTarget(s)) }, modifier = m, compact = landscape,
+                )
+            }
+            val quick = @Composable { s: CameraSetting, m: Modifier ->
+                QuickTile(
+                    vm, s, status, mode, modifier = m, compact = landscape,
+                    highlighted = dial?.setting == s,
+                    onKelvin = { onDial(DialTarget(CameraSetting.WB, kelvinOptions())) },
+                )
+            }
             if (landscape) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    exposureSettings.forEach { s ->
-                        ExposureTile(vm, s, status, mode, onTap = { onPick(s) }, modifier = Modifier.width(80.dp), compact = true)
-                    }
+                    exposureSettings.forEach { exposure(it, Modifier.width(80.dp)) }
+                    quickSettings.forEach { quick(it, Modifier.width(80.dp)) }
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    exposureSettings.forEach { s ->
-                        ExposureTile(vm, s, status, mode, onTap = { onPick(s) }, modifier = Modifier.weight(1f))
-                    }
+                    exposureSettings.forEach { exposure(it, Modifier.weight(1f)) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickSettings.forEach { quick(it, Modifier.weight(1f)) }
+                }
+                if (!hintSeen) {
+                    Text(
+                        "Tap a value for a slider, or swipe it up and down.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            if (!hintSeen) {
-                Text(
-                    "Swipe a value up or down to change it, or tap for the list.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            PillButton("More: scenes, timer, time-lapse, size…", false, onMore, Modifier.fillMaxWidth(), height = if (landscape) 38.dp else 44.dp)
         }
-
-        // ---- Tools ----
-        val pills = listOf(
-            Triple("Assist", assistOn, RemoteSheet.ASSIST), Triple("Shooting", shootingOn, RemoteSheet.MODES),
-            Triple("Scenes", false, RemoteSheet.SCENES), Triple("Menu", false, RemoteSheet.MENU),
-        )
-        // Four across in portrait; two by two in landscape, where the column is narrow.
-        pills.chunked(if (landscape) 2 else 4).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { (label, on, target) -> PillButton(label, on, { onSheet(target) }, Modifier.weight(1f), height = if (landscape) 38.dp else 44.dp) }
-            }
+        if (landscape) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) { tiles() }
+        } else {
+            tiles()
+            Box(Modifier.weight(1f))
         }
-
-        if (!landscape) Box(Modifier.weight(1f))
-
-        // ---- Shutter ----
         ShutterRow(vm, shooting, sequenceActive, onOpenPhotos, Modifier.fillMaxWidth().padding(bottom = if (landscape) 0.dp else 16.dp))
     }
 }
 
-/** One exposure value. Swipe up for the next value, down for the previous one; tap for the list. */
+private fun kelvinOptions(): List<String> = CameraSetting.WB.options.filter { o -> o.all { it.isDigit() } }
+
+/**
+ * One exposure value. Tap for the slider over the picture; swipe up for the next value, down for
+ * the previous one. The mode tile opens a menu that names each mode.
+ */
 @Composable
 private fun ExposureTile(
     vm: CameraViewModel,
     setting: CameraSetting,
     status: Map<String, String>,
     mode: String?,
+    highlighted: Boolean,
     onTap: () -> Unit,
     modifier: Modifier,
     compact: Boolean = false,
@@ -230,6 +284,7 @@ private fun ExposureTile(
     val current = status[setting.statusKey]
     val options = setting.optionsFor(status)
     var pending by remember { mutableStateOf<String?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val latestOptions by rememberUpdatedState(options)
     val latestCurrent by rememberUpdatedState(current)
@@ -243,24 +298,23 @@ private fun ExposureTile(
     }
 
     val shown = pending ?: current
-    val text = when {
-        setting == CameraSetting.ISO && shown == "Auto" -> "Auto"
-        setting == CameraSetting.ISO -> shown ?: "–"
+    val text = when (setting) {
+        CameraSetting.ISO -> shown ?: "–"
+        CameraSetting.MODE -> if (shown == null) "–" else if (shown == "Auto") "Auto" else shown
         else -> setting.pretty(shown)
     }
-    val sub = if (setting == CameraSetting.ISO && shown == "Auto") status["ISOAutoValue"] else null
+    val sub = when {
+        setting == CameraSetting.ISO && shown == "Auto" -> status["ISOAutoValue"]
+        setting == CameraSetting.MODE -> setting.short(shown).takeIf { it != text }
+        else -> null
+    }
 
-    Column(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(
-                BorderStroke(if (pending != null) 1.5.dp else 1.dp, if (pending != null) Amber else MaterialTheme.colorScheme.surfaceVariant),
-                RoundedCornerShape(14.dp),
-            )
-            .clickable(enabled = enabled, onClick = onTap)
-            .alpha(if (enabled) 1f else 0.4f)
-            .pointerInput(enabled) {
+    Box(modifier) {
+        Tile(
+            label = setting.label, value = text, sub = sub, enabled = enabled,
+            highlighted = highlighted || pending != null, accent = pending != null, compact = compact,
+            onClick = { if (setting == CameraSetting.MODE) menuOpen = true else onTap() },
+            extra = Modifier.pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 var acc = 0f
                 val step = 30.dp.toPx()
@@ -281,22 +335,123 @@ private fun ExposureTile(
                         }
                     }
                 }
+            },
+        )
+        if (setting == CameraSetting.MODE) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                setting.options.forEach { o ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    if (o == "Auto") "Auto" else "${setting.pretty(o)}  ($o)",
+                                    fontWeight = if (o == current) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (o == current) Amber else MaterialTheme.colorScheme.onSurface,
+                                )
+                                setting.hint(o)?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
+                        onClick = { menuOpen = false; vm.set(setting, o) },
+                    )
+                }
             }
-            .heightIn(min = if (compact) 62.dp else 76.dp)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+        }
+    }
+}
+
+/** A picture setting that is always on screen: tap to pick from a menu right beside it. */
+@Composable
+private fun QuickTile(
+    vm: CameraViewModel,
+    setting: CameraSetting,
+    status: Map<String, String>,
+    mode: String?,
+    highlighted: Boolean,
+    modifier: Modifier,
+    compact: Boolean,
+    onKelvin: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val enabled = setting.editableIn(mode)
+    val current = status[setting.statusKey]
+    Box(modifier) {
+        Tile(
+            label = setting.label.replace("White balance", "WB"), value = setting.short(current), sub = null, enabled = enabled,
+            highlighted = highlighted || open, accent = false, compact = true, small = true, onClick = { open = true },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val options = if (setting == CameraSetting.WB) setting.options.filter { !it.all { c -> c.isDigit() } } else setting.options
+            options.forEach { o ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            setting.pretty(o),
+                            fontWeight = if (o == current) FontWeight.Bold else FontWeight.Normal,
+                            color = if (o == current) Amber else MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = { open = false; vm.set(setting, o) },
+                )
+            }
+            if (setting == CameraSetting.WB) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (current?.all { it.isDigit() } == true) "Colour temperature: ${current}K…" else "Colour temperature…",
+                            color = if (current?.all { it.isDigit() } == true) Amber else MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = { open = false; onKelvin() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(
+    label: String,
+    value: String,
+    sub: String?,
+    enabled: Boolean,
+    highlighted: Boolean,
+    accent: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+    small: Boolean = false,
+    extra: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(BorderStroke(if (highlighted) 1.5.dp else 1.dp, if (highlighted) Amber else MaterialTheme.colorScheme.surfaceVariant), shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.4f)
+            .then(extra)
+            .heightIn(min = if (small) 52.dp else if (compact) 62.dp else 76.dp)
+            .padding(horizontal = 3.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(setting.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         Text(
-            text,
-            style = MaterialTheme.typography.titleMedium,
-            fontFamily = FontFamily.Monospace,
+            value,
+            style = when {
+                small -> MaterialTheme.typography.labelLarge
+                value.length > 5 -> MaterialTheme.typography.titleSmall
+                else -> MaterialTheme.typography.titleMedium
+            },
+            fontFamily = if (small) FontFamily.Default else FontFamily.Monospace,
             fontWeight = FontWeight.SemiBold,
-            color = if (pending != null) Amber else MaterialTheme.colorScheme.onSurface,
+            color = if (accent) Amber else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
         )
-        if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 

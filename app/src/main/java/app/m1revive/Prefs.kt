@@ -31,7 +31,10 @@ class Prefs(context: Context) {
 
     /** Index into [GridStyle]; the older on/off switch becomes "thirds". */
     val gridStyle = int("grid_style", if (sp.getBoolean("grid", false)) 1 else 0)
-    val histogram = bool("histogram", false)
+    /** 0 off, 1 histogram, 2 waveform. The older histogram switch becomes "histogram". */
+    val scope = int("scope", if (sp.getBoolean("histogram", false)) 1 else 0)
+    val falseColor = bool("false_color", false)
+    val faces = bool("faces", false)
 
     /** Live-view assists. */
     val peaking = bool("peaking", false)

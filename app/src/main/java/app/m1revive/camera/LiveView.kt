@@ -17,7 +17,10 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 
-class LiveFrame(val bitmap: Bitmap, val receivedAt: Long, val fps: Float, val histogram: IntArray?, val overlay: Bitmap? = null)
+class LiveFrame(
+    val bitmap: Bitmap, val receivedAt: Long, val fps: Float, val histogram: IntArray?,
+    val overlay: Bitmap? = null, val waveform: Bitmap? = null,
+)
 
 /** 64-bin luminance histogram of a downscaled copy of the frame. */
 internal fun luminanceHistogram(src: Bitmap): IntArray {
@@ -60,6 +63,11 @@ class LiveViewReceiver(private val network: Network?) {
 
     /** Set while the histogram overlay is visible. */
     @Volatile var computeHistogram = false
+    @Volatile var computeWaveform = false
+    @Volatile var falseColor = false
+
+    /** Called with each new picture, on the receiver thread (used by face detection). */
+    @Volatile var onFrame: ((Bitmap) -> Unit)? = null
 
     /** Focus peaking / zebra overlays, and the peaking colour (ARGB). */
     @Volatile var peaking = false
@@ -147,8 +155,10 @@ class LiveViewReceiver(private val network: Network?) {
                 }
                 lastFrameAt = now
                 val histogram = if (computeHistogram) luminanceHistogram(bitmap) else null
-                val overlay = if (peaking || zebra) assistOverlay(bitmap, peaking, zebra, peakColor) else null
-                _frame.value = LiveFrame(bitmap, now, fps, histogram, overlay)
+                val overlay = if (peaking || zebra || falseColor) assistOverlay(bitmap, peaking, zebra, peakColor, falseColor) else null
+                val waveform = if (computeWaveform) waveformBitmap(bitmap) else null
+                _frame.value = LiveFrame(bitmap, now, fps, histogram, overlay, waveform)
+                onFrame?.invoke(bitmap)
             }
         } catch (e: Exception) {
             if (isActive) Log.w("M1Live", "live view stopped", e)

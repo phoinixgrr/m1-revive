@@ -131,9 +131,31 @@ enum class CameraSetting(
         return options.filter { v -> v.toFloat().let { it >= min - 0.01f && it <= max + 0.01f } }
     }
 
+    /** A shorter form of [pretty] for small tiles. */
+    fun short(value: String?): String = when (this) {
+        MODE -> when (value) { "A" -> "Aperture"; "S" -> "Shutter"; else -> pretty(value) }
+        FORMAT -> pretty(value).replace("RAW+JPG ", "R+J ")
+        WB -> if (value == "Incandescent") "Tungsten" else pretty(value)
+        else -> pretty(value)
+    }
+
+    /** One line saying what a mode does, for the mode menu. */
+    fun hint(value: String): String? = if (this != MODE) null else when (value) {
+        "Auto" -> "The camera decides everything"
+        "P" -> "Camera picks shutter and aperture, you keep control of the rest"
+        "A" -> "You pick the aperture (blur), the camera picks the shutter"
+        "S" -> "You pick the shutter (motion), the camera picks the aperture"
+        "M" -> "You set aperture, shutter and ISO yourself"
+        else -> null
+    }
+
     fun pretty(value: String?): String {
         if (value.isNullOrEmpty()) return "–"
         return when (this) {
+            MODE -> when (value) {
+                "Auto" -> "Auto"; "P" -> "Program"; "A" -> "Aperture priority"
+                "S" -> "Shutter priority"; "M" -> "Manual"; else -> value
+            }
             APERTURE -> "f/$value"
             EV -> if (value.startsWith("-") || value == "0.0") value else "+$value"
             SIZE -> if (value == "VGA") "VGA" else "$value MP"

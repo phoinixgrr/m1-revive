@@ -2,12 +2,17 @@ package app.m1revive.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
+import app.m1revive.camera.FaceBox
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,22 +63,34 @@ enum class GridStyle(val label: String) {
     OFF("Off"), THIRDS("Thirds"), GOLDEN("Golden ratio"), DIAGONAL("Diagonals"), CENTER("Centre"),
 }
 
+/** Everything the live view is told to draw besides the picture itself. */
+data class AssistUi(
+    val peaking: Boolean, val peakColor: Color, val zebra: Boolean, val falseColor: Boolean,
+    val scope: Int, val grid: GridStyle, val faces: Boolean, val faceAf: Boolean, val smile: Boolean,
+)
+
+/** The small switches down the edge of the live view. */
+enum class AssistChip(val label: String) {
+    PEAK("PEAK"), ZEBRA("ZEBRA"), FALSE("FALSE"), SCOPE("SCOPE"), GRID("GRID"), FACE("FACE"),
+}
+
 /**
- * The live picture with everything drawn on it: assists, grid, histogram, readouts. Pinch to
+ * The live picture with everything drawn on it: assists, grid, scopes, faces, readouts. Pinch to
  * magnify (to check focus), drag to pan, double-tap to reset, tap to focus.
  */
 @Composable
 fun LivePanel(
     frameState: State<LiveFrame?>,
+    facesState: State<List<FaceBox>>,
     status: Map<String, String>,
     sequence: Sequence?,
-    gridStyle: GridStyle,
-    showHistogram: Boolean,
-    peaking: Boolean,
-    peakColor: Color,
-    zebra: Boolean,
+    assist: AssistUi,
+    onChip: (AssistChip) -> Unit,
+    onMore: () -> Unit,
     onFocus: (nx: Float, ny: Float) -> Unit,
     modifier: Modifier = Modifier,
+    liftBottom: Dp = 0.dp,
+    bottomOverlay: @Composable BoxScope.() -> Unit = {},
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -121,8 +138,9 @@ fun LivePanel(
                 translationX = pan.x; translationY = pan.y
             },
         ) {
-            LiveImage(frameState, showOverlay = peaking || zebra)
-            if (gridStyle != GridStyle.OFF) GridOverlay(gridStyle)
+            LiveImage(frameState, showOverlay = assist.peaking || assist.zebra || assist.falseColor)
+            if (assist.grid != GridStyle.OFF) GridOverlay(assist.grid)
+            if (assist.faces) FacesOverlay(frameState, facesState)
         }
 
         // ---- readouts ----
@@ -149,22 +167,96 @@ fun LivePanel(
             }
         }
 
-        Column(Modifier.align(Alignment.BottomStart).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // ---- the small assist switches ----
+        Column(
+            Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            val on = mapOf(
+                AssistChip.PEAK to assist.peaking, AssistChip.ZEBRA to assist.zebra, AssistChip.FALSE to assist.falseColor,
+                AssistChip.SCOPE to (assist.scope != 0), AssistChip.GRID to (assist.grid != GridStyle.OFF), AssistChip.FACE to assist.faces,
+            )
+            AssistChip.entries.forEach { chip ->
+                val label = when (chip) {
+                    AssistChip.SCOPE -> when (assist.scope) { 1 -> "HIST"; 2 -> "WAVE"; else -> "SCOPE" }
+                    else -> chip.label
+                }
+                SwitchChip(label, on.getValue(chip)) { onChip(chip) }
+            }
+            SwitchChip("⋯", false, onClick = onMore)
+        }
+
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + liftBottom), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             sequence?.let { SequenceBanner(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (peaking) Tag("PEAK", peakColor)
-                if (zebra) Tag("ZEBRA", Color.White)
+                if (assist.peaking) Tag("PEAK", assist.peakColor)
+                if (assist.zebra) Tag("ZEBRA", Color.White)
+                if (assist.falseColor) Tag("FALSE COLOUR", Color(0xFFFFE000))
+                if (assist.faceAf) Tag("FACE AF", NeonGreen)
+                if (assist.smile) Tag("SMILE SHUTTER", NeonGreen)
                 if (zoom > 1.05f) Tag("%.1f×".format(zoom), Amber)
             }
         }
-        if (showHistogram) {
-            LiveHistogram(frameState, Modifier.align(Alignment.BottomEnd).padding(8.dp).size(width = 128.dp, height = 56.dp))
+        when (assist.scope) {
+            1 -> LiveHistogram(frameState, Modifier.align(Alignment.BottomEnd).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + liftBottom).size(width = 128.dp, height = 56.dp))
+            2 -> Waveform(frameState, Modifier.align(Alignment.BottomEnd).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + liftBottom).size(width = 160.dp, height = 72.dp))
         }
         focusMark?.let { p ->
             Canvas(Modifier.fillMaxSize()) {
                 val s = 72.dp.toPx()
                 drawRect(Amber, topLeft = Offset(p.x - s / 2, p.y - s / 2), size = Size(s, s), style = Stroke(width = 2.dp.toPx()))
             }
+        }
+        bottomOverlay()
+    }
+}
+
+/** A small on/off switch drawn over the picture. */
+@Composable
+private fun SwitchChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = if (on) Color(0xFF1A1200) else Color.White.copy(alpha = 0.9f),
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (on) Amber else Color.Black.copy(alpha = 0.55f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
+}
+
+/** Boxes around the faces found; green when someone is smiling. */
+@Composable
+private fun FacesOverlay(frameState: State<LiveFrame?>, facesState: State<List<FaceBox>>) {
+    Canvas(Modifier.fillMaxSize()) {
+        val bmp = frameState.value?.bitmap ?: return@Canvas
+        val scale = minOf(size.width / bmp.width, size.height / bmp.height)
+        val w = bmp.width * scale
+        val h = bmp.height * scale
+        val x0 = (size.width - w) / 2f
+        val y0 = (size.height - h) / 2f
+        for (f in facesState.value) {
+            val color = if ((f.smile ?: 0f) >= 0.8f) NeonGreen else Color.White
+            val tl = Offset(x0 + f.left * w, y0 + f.top * h)
+            val sz = Size((f.right - f.left) * w, (f.bottom - f.top) * h)
+            drawRoundRect(color, tl, sz, androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()), style = Stroke(2.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+private fun Waveform(frameState: State<LiveFrame?>, modifier: Modifier) {
+    Canvas(modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp))) {
+        // Guide lines at 0, 25, 50, 75 and 100 % brightness.
+        for (i in 0..4) {
+            val y = size.height * i / 4f
+            drawLine(Color.White.copy(alpha = 0.18f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        }
+        frameState.value?.waveform?.let {
+            drawImage(it.asImageBitmap(), dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Low)
         }
     }
 }

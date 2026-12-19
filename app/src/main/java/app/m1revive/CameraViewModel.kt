@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import app.m1revive.camera.BleException
 import app.m1revive.camera.CameraConnection
 import app.m1revive.camera.CameraConnector
+import app.m1revive.camera.FaceBox
+import app.m1revive.camera.FaceTracker
 import app.m1revive.camera.CameraError
 import app.m1revive.camera.CameraFile
 import app.m1revive.camera.CameraHttp
@@ -324,17 +326,98 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setHistogram(on: Boolean) {
-        prefs.histogram.value = on
-        live?.computeHistogram = on
+    /** 0 off, 1 histogram, 2 waveform. */
+    fun setScope(mode: Int) {
+        prefs.scope.value = mode
+        applyAssist()
     }
 
-    /** Pushes the peaking / zebra preferences to the running live view. */
+    fun setFalseColor(on: Boolean) {
+        prefs.falseColor.value = on
+        applyAssist()
+    }
+
+    /** Pushes the assist preferences to the running live view. */
     fun applyAssist() {
         live?.let {
             it.peaking = prefs.peaking.value
             it.zebra = prefs.zebra.value
+            it.falseColor = prefs.falseColor.value
             it.peakColor = PEAK_COLORS[prefs.peakColor.value.coerceIn(PEAK_COLORS.indices)]
+            it.computeHistogram = prefs.scope.value == 1
+            it.computeWaveform = prefs.scope.value == 2
+        }
+    }
+
+    // ---------------- Faces ----------------
+
+    private val faceTracker = FaceTracker()
+
+    /** Faces found in the live view while face detection is on. */
+    val faces: StateFlow<List<FaceBox>> = faceTracker.faces
+
+    private val _faceAf = MutableStateFlow(false)
+    private val _smileShutter = MutableStateFlow(false)
+
+    /** Keep the focus point on the biggest face. Not remembered between visits to the Remote tab. */
+    val faceAf: StateFlow<Boolean> = _faceAf.asStateFlow()
+
+    /** Take a photo by itself when everybody in view smiles. Not remembered, so it never surprises you. */
+    val smileShutter: StateFlow<Boolean> = _smileShutter.asStateFlow()
+
+    private var lastFaceAf = 0L
+    private var lastFaceAfPoint: Pair<Float, Float>? = null
+    private var smileStreak = 0
+    private var lastSmileShot = 0L
+
+    fun setFaces(on: Boolean) {
+        prefs.faces.value = on
+        faceTracker.enabled = on
+        if (!on) {
+            _faceAf.value = false
+            _smileShutter.value = false
+        }
+    }
+
+    fun setFaceAf(on: Boolean) {
+        if (on && !prefs.faces.value) setFaces(true)
+        lastFaceAfPoint = null
+        _faceAf.value = on
+    }
+
+    fun setSmileShutter(on: Boolean) {
+        if (on && !prefs.faces.value) setFaces(true)
+        smileStreak = 0
+        lastSmileShot = SystemClock.uptimeMillis() // give a moment to get ready
+        _smileShutter.value = on
+    }
+
+    private fun onFaces(found: List<FaceBox>) {
+        if (found.isEmpty()) {
+            smileStreak = 0
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val idle = !_shooting.value && sequenceJob?.isActive != true
+        if (_faceAf.value && idle) {
+            val face = found.maxByOrNull { it.area }!!
+            val last = lastFaceAfPoint
+            val moved = last == null || kotlin.math.hypot(face.centerX - last.first, face.centerY - last.second) > 0.07f
+            if (moved && now - lastFaceAf > 1_500) {
+                lastFaceAf = now
+                lastFaceAfPoint = face.centerX to face.centerY
+                focusAt(face.centerX, face.centerY)
+            }
+        }
+        if (_smileShutter.value) {
+            val smiling = found.all { (it.smile ?: 0f) >= 0.8f }
+            smileStreak = if (smiling) smileStreak + 1 else 0
+            if (smileStreak >= 3 && now - lastSmileShot > 5_000 && idle) {
+                smileStreak = 0
+                lastSmileShot = now
+                _messages.tryEmit("Smile!")
+                shoot()
+            }
         }
     }
 
@@ -342,11 +425,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val c = connection ?: return
         if (live != null) return
         val receiver = LiveViewReceiver(c.network)
-        receiver.computeHistogram = prefs.histogram.value
         live = receiver
         applyAssist()
+        faceTracker.enabled = prefs.faces.value
+        receiver.onFrame = { faceTracker.submit(it) }
         receiver.start(viewModelScope)
         liveJobs += viewModelScope.launch { receiver.frame.collect { if (it != null) _frame.value = it } }
+        liveJobs += viewModelScope.launch { faceTracker.faces.collect { onFaces(it) } }
         liveJobs += viewModelScope.launch { receiver.status.collect { if (it.isNotEmpty()) _status.value = it } }
         liveJobs += viewModelScope.launch {
             // Start remote control, and kick it again if frames stop (the camera can drop it).
@@ -364,6 +449,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun stopLiveView() {
+        _faceAf.value = false
+        _smileShutter.value = false
+        faceTracker.enabled = false
         liveJobs.forEach { it.cancel() }
         liveJobs.clear()
         live?.stop()
@@ -882,6 +970,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        faceTracker.close()
         teardown(ConnState.Idle)
     }
 

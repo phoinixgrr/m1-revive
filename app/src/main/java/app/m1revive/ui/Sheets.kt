@@ -18,9 +18,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -34,7 +33,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,22 +71,27 @@ internal fun SwitchRow(title: String, subtitle: String? = null, checked: Boolean
 internal fun AssistSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
     val peaking by vm.prefs.peaking.flow.collectAsStateWithLifecycle()
     val zebra by vm.prefs.zebra.flow.collectAsStateWithLifecycle()
+    val falseColor by vm.prefs.falseColor.flow.collectAsStateWithLifecycle()
     val peakColor by vm.prefs.peakColor.flow.collectAsStateWithLifecycle()
-    val histogram by vm.prefs.histogram.flow.collectAsStateWithLifecycle()
+    val scope by vm.prefs.scope.flow.collectAsStateWithLifecycle()
     val grid by vm.prefs.gridStyle.flow.collectAsStateWithLifecycle()
+    val faces by vm.prefs.faces.flow.collectAsStateWithLifecycle()
+    val faceAf by vm.faceAf.collectAsStateWithLifecycle()
+    val smile by vm.smileShutter.collectAsStateWithLifecycle()
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text("Assist", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Pinch the live view to magnify it for a focus check. Double-tap to reset.",
+                "The switches on the live view turn these on and off quickly. Pinch the picture to magnify it, double-tap to reset.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            SwitchRow(
-                "Focus peaking", "Outlines what is sharp, in the colour below",
-                peaking, { vm.prefs.peaking.value = it; vm.applyAssist() },
-            )
+            SectionLabel("Focus and exposure")
+            SwitchRow("Focus peaking", "Outlines what is sharp, in the colour below", peaking, { vm.prefs.peaking.value = it; vm.applyAssist() })
             if (peaking) {
                 Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     CameraViewModel.PEAK_COLORS.forEachIndexed { i, c ->
@@ -100,68 +103,99 @@ internal fun AssistSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
                     }
                 }
             }
+            SwitchRow("Zebras", "Dark stripes over highlights about to clip", zebra, { vm.prefs.zebra.value = it; vm.applyAssist() })
             SwitchRow(
-                "Zebras", "Dark stripes over highlights that are about to clip",
-                zebra, { vm.prefs.zebra.value = it; vm.applyAssist() },
+                "False colour", "Exposure map: purple and blue crushed, green middle grey, pink skin, yellow and red clipping",
+                falseColor, { vm.setFalseColor(it) },
             )
-            SwitchRow("Histogram", "Ends turn red or blue when highlights or shadows clip", histogram, { vm.setHistogram(it) })
+            Text("Scope", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Off", "Histogram", "Waveform").forEachIndexed { i, label ->
+                    FilterChip(selected = scope == i, onClick = { vm.setScope(i) }, label = { Text(label) })
+                }
+            }
+            Text(
+                "The waveform shows brightness across the width of the picture: bright at the top, dark at the bottom.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text("Grid", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GridStyle.entries.forEachIndexed { i, g ->
                     FilterChip(selected = grid == i, onClick = { vm.prefs.gridStyle.value = i }, label = { Text(g.label) })
                 }
             }
+            SectionLabel("Faces (on this phone, no internet)")
+            SwitchRow("Find faces", "Boxes around faces. Green when someone smiles", faces, { vm.setFaces(it) })
+            SwitchRow("Face autofocus", "The focus point follows the biggest face", faceAf, { vm.setFaceAf(it) })
+            SwitchRow(
+                "Smile shutter", "Takes a photo by itself when everyone in view smiles. Switches off when you leave this screen",
+                smile, { vm.setSmileShutter(it) },
+            )
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
 
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = Amber, modifier = Modifier.padding(top = 12.dp, bottom = 2.dp))
+}
+
+/** Scenes, shooting helpers and the picture settings that don't fit on the main screen. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun ModesSheet(vm: CameraViewModel, busy: Boolean, onTimeLapse: () -> Unit, onBracket: () -> Unit, onDismiss: () -> Unit) {
+internal fun MoreSheet(
+    vm: CameraViewModel, status: Map<String, String>, busy: Boolean,
+    onTimeLapse: () -> Unit, onBracket: () -> Unit, onDismiss: () -> Unit,
+) {
+    val custom by vm.scenes.collectAsStateWithLifecycle()
     val selfTimer by vm.prefs.selfTimer.flow.collectAsStateWithLifecycle()
     val autoSave by vm.prefs.autoSave.flow.collectAsStateWithLifecycle()
+    var naming by remember { mutableStateOf(false) }
+    val mode = status["ExposureMode"]
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Shooting", style = MaterialTheme.typography.titleLarge)
-            Text("Self-timer", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "Off", 2 to "2 s", 5 to "5 s", 10 to "10 s").forEach { (s, label) ->
-                    FilterChip(selected = selfTimer == s, onClick = { vm.prefs.selfTimer.value = s }, label = { Text(label) })
+        Column(
+            Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("More", style = MaterialTheme.typography.titleLarge)
+
+            SectionLabel("Picture")
+            listOf(CameraSetting.SIZE, CameraSetting.ASPECT, CameraSetting.COLOR).forEach { s ->
+                Text(s.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    s.options.forEach { o ->
+                        FilterChip(selected = status[s.statusKey] == o, onClick = { vm.set(s, o) }, label = { Text(s.pretty(o)) })
+                    }
                 }
             }
-            SwitchRow(
-                "Save to phone after each shot", "New photos are copied to DCIM/M1 Revive",
-                autoSave, { vm.prefs.autoSave.value = it },
-            )
-            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onTimeLapse, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp)) { Text("Time-lapse") }
-                OutlinedButton(onClick = onBracket, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp)) { Text("Bracketing") }
-            }
-        }
-    }
-}
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-internal fun ScenesSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
-    val custom by vm.scenes.collectAsStateWithLifecycle()
-    var naming by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Scenes", style = MaterialTheme.typography.titleLarge)
+            SectionLabel("Shooting")
+            Text("Self-timer", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Off", 2 to "2 s", 5 to "5 s", 10 to "10 s").forEach { (secs, label) ->
+                    FilterChip(selected = selfTimer == secs, onClick = { vm.prefs.selfTimer.value = secs }, label = { Text(label) })
+                }
+            }
+            SwitchRow("Save to phone after each shot", "New photos are copied to DCIM/M1 Revive", autoSave, { vm.prefs.autoSave.value = it })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onTimeLapse, enabled = !busy, modifier = Modifier.weight(1f).height(48.dp)) { Text("Time-lapse") }
+                OutlinedButton(onClick = onBracket, enabled = !busy, modifier = Modifier.weight(1f).height(48.dp)) { Text("Bracketing") }
+            }
+
+            SectionLabel("Scenes")
             Text(
                 "One tap sets the mode, exposure and look together.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
                 Scenes.builtIn.forEach { SceneCard(it, onClick = { vm.applyScene(it); onDismiss() }, onDelete = null) }
                 custom.forEach { SceneCard(it, onClick = { vm.applyScene(it); onDismiss() }, onDelete = { vm.deleteScene(it) }) }
             }
-            OutlinedButton(onClick = { naming = true }, modifier = Modifier.fillMaxWidth().height(52.dp).padding(bottom = 0.dp)) {
+            OutlinedButton(onClick = { naming = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                 Text("Save current settings as a scene")
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
     if (naming) {
@@ -170,9 +204,7 @@ internal fun ScenesSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
             onDismissRequest = { naming = false },
             title = { Text("Name this scene") },
             text = { OutlinedTextField(value = name, onValueChange = { name = it.take(24) }, singleLine = true, label = { Text("e.g. Sunday walk") }) },
-            confirmButton = {
-                TextButton(enabled = name.isNotBlank(), onClick = { vm.saveScene(name); naming = false }) { Text("Save") }
-            },
+            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { vm.saveScene(name); naming = false }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
         )
     }
@@ -203,64 +235,6 @@ private fun FlowRowScope.SceneCard(scene: Scene, onClick: () -> Unit, onDelete: 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
         )
-    }
-}
-
-/** Everything that isn't one of the five exposure tiles, as tappable cards. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-internal fun CameraMenuSheet(status: Map<String, String>, mode: String?, onPick: (CameraSetting) -> Unit, onDismiss: () -> Unit) {
-    val items = listOf(
-        CameraSetting.WB, CameraSetting.FOCUS, CameraSetting.METERING, CameraSetting.DRIVE,
-        CameraSetting.FORMAT, CameraSetting.SIZE, CameraSetting.ASPECT, CameraSetting.COLOR,
-    )
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Camera menu", style = MaterialTheme.typography.titleLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
-                items.forEach { s ->
-                    val enabled = s.editableIn(mode)
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable(enabled = enabled) { onPick(s) }
-                            .alpha(if (enabled) 1f else 0.45f)
-                            .padding(12.dp),
-                    ) {
-                        Text(s.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(s.pretty(status[s.statusKey]), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-/** The list of values for one setting. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun OptionSheet(setting: CameraSetting, status: Map<String, String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        val options = setting.optionsFor(status)
-        val current = status[setting.statusKey]
-        val listState = rememberLazyListState(initialFirstVisibleItemIndex = (options.indexOf(current) - 3).coerceAtLeast(0))
-        Text(setting.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        LazyColumn(state = listState, modifier = Modifier.navigationBarsPadding()) {
-            items(options) { option ->
-                val selected = option == current
-                Text(
-                    setting.pretty(option),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) Amber else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth().clickable { onPick(option) }.padding(horizontal = 24.dp, vertical = 14.dp),
-                )
-            }
-        }
     }
 }
 

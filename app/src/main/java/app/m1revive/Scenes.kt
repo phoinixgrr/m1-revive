@@ -8,7 +8,7 @@ import org.json.JSONObject
 data class Scene(val name: String, val settings: Map<CameraSetting, String>, val builtIn: Boolean = false) {
     /** Short summary for the list, e.g. "A · f/1.7 · ISO Auto". */
     fun summary(): String = listOfNotNull(
-        settings[CameraSetting.MODE],
+        settings[CameraSetting.MODE]?.let { CameraSetting.MODE.short(it) },
         settings[CameraSetting.SHUTTER]?.let { CameraSetting.SHUTTER.pretty(it) },
         settings[CameraSetting.APERTURE]?.let { CameraSetting.APERTURE.pretty(it) },
         settings[CameraSetting.ISO]?.let { "ISO $it" },
