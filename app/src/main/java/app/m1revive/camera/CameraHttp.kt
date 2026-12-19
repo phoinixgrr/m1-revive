@@ -100,6 +100,14 @@ class CameraHttp(private val network: Network?) {
         command("command" to "RCDoFocus", "Mode" to "Manual", "Posx" to x.toString(), "Posy" to y.toString())
     }
 
+    /**
+     * Moves the focus by hand: [operation] is NearS, NearF, FarS or FarF (slow or fast step toward the
+     * camera or the horizon). The lens is focus-by-wire, so this is how focus moves in MF mode.
+     */
+    suspend fun adjustManualFocus(operation: String) {
+        command("command" to "RCMFAdjust", "Operation" to operation)
+    }
+
     /** One page of the card. Ranges are inclusive. */
     suspend fun listFiles(start: Int, end: Int): List<CameraFile> {
         val json = command(

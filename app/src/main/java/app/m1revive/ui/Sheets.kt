@@ -78,6 +78,8 @@ internal fun AssistSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
     val faces by vm.prefs.faces.flow.collectAsStateWithLifecycle()
     val faceAf by vm.faceAf.collectAsStateWithLifecycle()
     val smile by vm.smileShutter.collectAsStateWithLifecycle()
+    val motion by vm.motionShutter.collectAsStateWithLifecycle()
+    val motionLevel by vm.prefs.motionLevel.flow.collectAsStateWithLifecycle()
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()).navigationBarsPadding(),
@@ -128,9 +130,25 @@ internal fun AssistSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
             SwitchRow("Find faces", "Boxes around faces. Green when someone smiles", faces, { vm.setFaces(it) })
             SwitchRow("Face autofocus", "The focus point follows the biggest face", faceAf, { vm.setFaceAf(it) })
             SwitchRow(
-                "Smile shutter", "Takes a photo by itself when everyone in view smiles. Switches off when you leave this screen",
+                "Smile shutter", "Takes a photo by itself when everyone in view smiles with their eyes open. Switches off when you leave this screen",
                 smile, { vm.setSmileShutter(it) },
             )
+            SectionLabel("Subject and motion")
+            Text(
+                "Press and hold anything in the live view to track it: the focus follows it as it moves. Tap the picture to stop.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SwitchRow(
+                "Motion shutter", "Takes a photo when something moves in view, like a trail camera. Switches off when you leave this screen",
+                motion, { vm.setMotionShutter(it) },
+            )
+            if (motion) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Only big movement", "Normal", "Sensitive").forEachIndexed { i, label ->
+                        FilterChip(selected = motionLevel == i, onClick = { vm.prefs.motionLevel.value = i }, label = { Text(label) })
+                    }
+                }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }

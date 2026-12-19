@@ -14,6 +14,9 @@ import app.m1revive.camera.CameraConnection
 import app.m1revive.camera.CameraConnector
 import app.m1revive.camera.FaceBox
 import app.m1revive.camera.FaceTracker
+import app.m1revive.camera.MotionDetector
+import app.m1revive.camera.SubjectTracker
+import app.m1revive.camera.TrackState
 import app.m1revive.camera.CameraError
 import app.m1revive.camera.CameraFile
 import app.m1revive.camera.CameraHttp
@@ -365,6 +368,69 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Take a photo by itself when everybody in view smiles. Not remembered, so it never surprises you. */
     val smileShutter: StateFlow<Boolean> = _smileShutter.asStateFlow()
 
+    // ---------------- Subject tracking ----------------
+
+    private val subjectTracker = SubjectTracker()
+
+    /** The subject being followed, if any. Long-press the live view to pick one. */
+    val track: StateFlow<TrackState?> = subjectTracker.state
+
+    private var lastTrackAf = 0L
+    private var lastTrackPoint: Pair<Float, Float>? = null
+
+    fun startTracking(nx: Float, ny: Float) {
+        lastTrackPoint = null
+        subjectTracker.start(nx, ny)
+        focusAt(nx, ny)
+        _messages.tryEmit("Tracking. Tap the picture to stop")
+    }
+
+    fun stopTracking() {
+        subjectTracker.stop()
+    }
+
+    private fun onTrack(s: TrackState?) {
+        if (s == null) return
+        if (s.lost) {
+            _messages.tryEmit("Lost the subject")
+            viewModelScope.launch { delay(1_200); subjectTracker.stop() }
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val last = lastTrackPoint
+        val moved = last == null || kotlin.math.hypot(s.x - last.first, s.y - last.second) > 0.05f
+        if (moved && now - lastTrackAf > 1_200 && !_shooting.value && sequenceJob?.isActive != true) {
+            lastTrackAf = now
+            lastTrackPoint = s.x to s.y
+            focusAt(s.x, s.y)
+        }
+    }
+
+    // ---------------- Motion shutter ----------------
+
+    private val motion = MotionDetector()
+    private val _motionShutter = MutableStateFlow(false)
+
+    /** Take a photo when something moves in view (a trail-camera mode). Not remembered between visits. */
+    val motionShutter: StateFlow<Boolean> = _motionShutter.asStateFlow()
+    private var lastMotionShot = 0L
+
+    fun setMotionShutter(on: Boolean) {
+        motion.reset()
+        lastMotionShot = SystemClock.uptimeMillis()
+        _motionShutter.value = on
+    }
+
+    private fun onMotionScore(score: Float) {
+        val needed = when (prefs.motionLevel.value) { 0 -> 0.08f; 2 -> 0.02f; else -> 0.04f }
+        val now = SystemClock.uptimeMillis()
+        if (score >= needed && now - lastMotionShot > 5_000 && !_shooting.value && sequenceJob?.isActive != true) {
+            lastMotionShot = now
+            _messages.tryEmit("Motion!")
+            shoot()
+        }
+    }
+
     private var lastFaceAf = 0L
     private var lastFaceAfPoint: Pair<Float, Float>? = null
     private var smileStreak = 0
@@ -410,7 +476,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (_smileShutter.value) {
-            val smiling = found.all { (it.smile ?: 0f) >= 0.8f }
+            val smiling = found.all { (it.smile ?: 0f) >= 0.8f && (it.eyesOpen ?: 1f) >= 0.5f }
             smileStreak = if (smiling) smileStreak + 1 else 0
             if (smileStreak >= 3 && now - lastSmileShot > 5_000 && idle) {
                 smileStreak = 0
@@ -428,10 +494,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         live = receiver
         applyAssist()
         faceTracker.enabled = prefs.faces.value
-        receiver.onFrame = { faceTracker.submit(it) }
+        receiver.onFrame = { bmp ->
+            faceTracker.submit(bmp)
+            subjectTracker.submit(bmp)
+            if (_motionShutter.value) {
+                val score = motion.score(bmp)
+                if (score > 0f) viewModelScope.launch { onMotionScore(score) }
+            }
+        }
         receiver.start(viewModelScope)
         liveJobs += viewModelScope.launch { receiver.frame.collect { if (it != null) _frame.value = it } }
         liveJobs += viewModelScope.launch { faceTracker.faces.collect { onFaces(it) } }
+        liveJobs += viewModelScope.launch { subjectTracker.state.collect { onTrack(it) } }
         liveJobs += viewModelScope.launch { receiver.status.collect { if (it.isNotEmpty()) _status.value = it } }
         liveJobs += viewModelScope.launch {
             // Start remote control, and kick it again if frames stop (the camera can drop it).
@@ -451,6 +525,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private fun stopLiveView() {
         _faceAf.value = false
         _smileShutter.value = false
+        _motionShutter.value = false
+        subjectTracker.stop()
         faceTracker.enabled = false
         liveJobs.forEach { it.cancel() }
         liveJobs.clear()
@@ -551,8 +627,38 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [nx]/[ny] are 0..1 across the live picture. */
+    private var mfJob: Job? = null
+
+    /** One slow step of manual focus, [far] toward the horizon or else toward the camera. */
+    fun manualFocusStep(far: Boolean) {
+        val c = connection ?: return
+        viewModelScope.launch {
+            runCatching { c.http.adjustManualFocus(if (far) "FarS" else "NearS") }
+                .onFailure { _messages.tryEmit("Focus: ${friendly(it)}") }
+        }
+    }
+
+    /** Keeps moving the focus in big steps until [stopManualFocusHold]. */
+    fun startManualFocusHold(far: Boolean) {
+        val c = connection ?: return
+        mfJob?.cancel()
+        mfJob = viewModelScope.launch {
+            val op = if (far) "FarF" else "NearF"
+            while (isActive) {
+                runCatching { c.http.adjustManualFocus(op) }.onFailure { delay(300) }
+            }
+        }
+    }
+
+    fun stopManualFocusHold() {
+        mfJob?.cancel()
+        mfJob = null
+    }
+
     fun focusAt(nx: Float, ny: Float) {
         val c = connection ?: return
+        // In manual focus the picture is focused by hand; a tap must not start an autofocus run.
+        if (_status.value["FocusMode"] == "MF") return
         val aspect = _status.value["ImageAspect"]
         val x = if (aspect == "4:3" || aspect == "1:1" || aspect == null) 40 + nx * 640 else nx * 720
         val y = ny * 480

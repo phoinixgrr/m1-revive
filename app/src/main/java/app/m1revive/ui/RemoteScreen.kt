@@ -94,6 +94,8 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     // and the fps counter instead of recomposing the whole screen.
     val frameState = vm.frame.collectAsStateWithLifecycle()
     val facesState = vm.faces.collectAsStateWithLifecycle()
+    val trackState = vm.track.collectAsStateWithLifecycle()
+    val motion by vm.motionShutter.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     val shooting by vm.shooting.collectAsStateWithLifecycle()
     val sequence by vm.sequence.collectAsStateWithLifecycle()
@@ -130,11 +132,12 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
         zebra = zebra, falseColor = falseColor, scope = scope,
         grid = GridStyle.entries.getOrElse(gridIndex) { GridStyle.OFF },
         faces = faces, faceAf = faceAf, smile = smile,
+        motion = motion, manualFocus = mode != null && status["FocusMode"] == "MF",
     )
 
     val live = @Composable { m: Modifier ->
         LivePanel(
-            frameState = frameState, facesState = facesState, status = status, sequence = sequence, assist = assist,
+            frameState = frameState, facesState = facesState, trackState = trackState, status = status, sequence = sequence, assist = assist,
             onChip = { chip ->
                 when (chip) {
                     AssistChip.PEAK -> { vm.prefs.peaking.value = !peaking; vm.applyAssist() }
@@ -147,6 +150,11 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
             },
             onMore = { sheet = RemoteSheet.ASSIST },
             onFocus = vm::focusAt,
+            onTrack = vm::startTracking,
+            onStopTrack = vm::stopTracking,
+            onMfStep = vm::manualFocusStep,
+            onMfHoldStart = vm::startManualFocusHold,
+            onMfHoldEnd = vm::stopManualFocusHold,
             modifier = m,
             liftBottom = if (dialTarget != null) 58.dp else 0.dp,
             bottomOverlay = {

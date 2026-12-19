@@ -29,6 +29,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import app.m1revive.camera.TrackState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +70,7 @@ enum class GridStyle(val label: String) {
 data class AssistUi(
     val peaking: Boolean, val peakColor: Color, val zebra: Boolean, val falseColor: Boolean,
     val scope: Int, val grid: GridStyle, val faces: Boolean, val faceAf: Boolean, val smile: Boolean,
+    val motion: Boolean = false, val manualFocus: Boolean = false,
 )
 
 /** The small switches down the edge of the live view. */
@@ -82,12 +86,18 @@ enum class AssistChip(val label: String) {
 fun LivePanel(
     frameState: State<LiveFrame?>,
     facesState: State<List<FaceBox>>,
+    trackState: State<TrackState?>,
     status: Map<String, String>,
     sequence: Sequence?,
     assist: AssistUi,
     onChip: (AssistChip) -> Unit,
     onMore: () -> Unit,
     onFocus: (nx: Float, ny: Float) -> Unit,
+    onTrack: (nx: Float, ny: Float) -> Unit,
+    onStopTrack: () -> Unit,
+    onMfStep: (far: Boolean) -> Unit,
+    onMfHoldStart: (far: Boolean) -> Unit,
+    onMfHoldEnd: () -> Unit,
     modifier: Modifier = Modifier,
     liftBottom: Dp = 0.dp,
     bottomOverlay: @Composable BoxScope.() -> Unit = {},
@@ -118,15 +128,26 @@ fun LivePanel(
                 }
             }
             .pointerInput(Unit) {
+                // Undo the zoom: the picture is drawn at c + (x - c) * zoom + pan.
+                fun toPicture(p: Offset): Offset {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val x = c.x + (p.x - c.x - pan.x) / zoom
+                    val y = c.y + (p.y - c.y - pan.y) / zoom
+                    return Offset((x / size.width).coerceIn(0f, 1f), (y / size.height).coerceIn(0f, 1f))
+                }
                 detectTapGestures(
                     onDoubleTap = { zoom = 1f; pan = Offset.Zero },
+                    onLongPress = { p ->
+                        val n = toPicture(p)
+                        focusMark = p
+                        onTrack(n.x, n.y)
+                    },
                     onTap = { p ->
                         focusMark = p
-                        // Undo the zoom: the picture is drawn at c + (x - c) * zoom + pan.
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        val x = c.x + (p.x - c.x - pan.x) / zoom
-                        val y = c.y + (p.y - c.y - pan.y) / zoom
-                        onFocus((x / size.width).coerceIn(0f, 1f), (y / size.height).coerceIn(0f, 1f))
+                        // A tap ends tracking and focuses where you tapped.
+                        if (trackState.value != null) onStopTrack()
+                        val n = toPicture(p)
+                        onFocus(n.x, n.y)
                     },
                 )
             },
@@ -141,6 +162,7 @@ fun LivePanel(
             LiveImage(frameState, showOverlay = assist.peaking || assist.zebra || assist.falseColor)
             if (assist.grid != GridStyle.OFF) GridOverlay(assist.grid)
             if (assist.faces) FacesOverlay(frameState, facesState)
+            TrackOverlay(frameState, trackState)
         }
 
         // ---- readouts ----
@@ -195,6 +217,9 @@ fun LivePanel(
                 if (assist.falseColor) Tag("FALSE COLOUR", Color(0xFFFFE000))
                 if (assist.faceAf) Tag("FACE AF", NeonGreen)
                 if (assist.smile) Tag("SMILE SHUTTER", NeonGreen)
+                if (assist.motion) Tag("MOTION SHUTTER", NeonGreen)
+                if (trackState.value != null) Tag("TRACKING", Amber)
+                if (assist.manualFocus) Tag("MANUAL FOCUS", Color.White)
                 if (zoom > 1.05f) Tag("%.1f×".format(zoom), Amber)
             }
         }
@@ -208,7 +233,78 @@ fun LivePanel(
                 drawRect(Amber, topLeft = Offset(p.x - s / 2, p.y - s / 2), size = Size(s, s), style = Stroke(width = 2.dp.toPx()))
             }
         }
+        if (assist.manualFocus) {
+            Column(
+                Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MfButton("FAR", true, onMfStep, onMfHoldStart, onMfHoldEnd)
+                MfButton("NEAR", false, onMfStep, onMfHoldStart, onMfHoldEnd)
+            }
+        }
         bottomOverlay()
+    }
+}
+
+/**
+ * Manual focus by hand. The lens focuses by wire, so the camera needs to be told to move it: tap
+ * for a small step, press and hold to keep going.
+ */
+@Composable
+private fun MfButton(
+    label: String, far: Boolean,
+    onStep: (Boolean) -> Unit, onHoldStart: (Boolean) -> Unit, onHoldEnd: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier
+            .size(width = 64.dp, height = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black.copy(alpha = 0.6f))
+            .pointerInput(far) {
+                detectTapGestures(onPress = {
+                    var holding = false
+                    val timer = scope.launch {
+                        delay(350)
+                        holding = true
+                        onHoldStart(far)
+                    }
+                    val released = tryAwaitRelease()
+                    timer.cancel()
+                    if (holding) onHoldEnd() else if (released) onStep(far)
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** A box that follows the tracked subject. */
+@Composable
+private fun TrackOverlay(frameState: State<LiveFrame?>, trackState: State<TrackState?>) {
+    Canvas(Modifier.fillMaxSize()) {
+        val t = trackState.value ?: return@Canvas
+        val bmp = frameState.value?.bitmap ?: return@Canvas
+        val scale = minOf(size.width / bmp.width, size.height / bmp.height)
+        val w = bmp.width * scale
+        val h = bmp.height * scale
+        val x0 = (size.width - w) / 2f
+        val y0 = (size.height - h) / 2f
+        val side = t.size * w
+        val color = if (t.lost) Color(0xFFFF5252) else Amber
+        val tl = Offset(x0 + t.x * w - side / 2, y0 + t.y * h - side / 2)
+        // Corner brackets, so the box doesn't hide the subject.
+        val len = side * 0.3f
+        val sw = 3.dp.toPx()
+        fun seg(a: Offset, b: Offset) = drawLine(color, a, b, sw)
+        val tr = Offset(tl.x + side, tl.y)
+        val bl = Offset(tl.x, tl.y + side)
+        val br = Offset(tl.x + side, tl.y + side)
+        seg(tl, Offset(tl.x + len, tl.y)); seg(tl, Offset(tl.x, tl.y + len))
+        seg(tr, Offset(tr.x - len, tr.y)); seg(tr, Offset(tr.x, tr.y + len))
+        seg(bl, Offset(bl.x + len, bl.y)); seg(bl, Offset(bl.x, bl.y - len))
+        seg(br, Offset(br.x - len, br.y)); seg(br, Offset(br.x, br.y - len))
     }
 }
 

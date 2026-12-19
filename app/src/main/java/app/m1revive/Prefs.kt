@@ -36,6 +36,9 @@ class Prefs(context: Context) {
     val falseColor = bool("false_color", false)
     val faces = bool("faces", false)
 
+    /** How easily movement fires the motion shutter: 0 low, 1 medium, 2 high. */
+    val motionLevel = int("motion_level", 1)
+
     /** Live-view assists. */
     val peaking = bool("peaking", false)
     val zebra = bool("zebra", false)
