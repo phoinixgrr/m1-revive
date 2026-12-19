@@ -158,7 +158,13 @@ class LiveViewReceiver(private val network: Network?) {
                     decoded = 0; decodeNs = 0; bytes = 0; statsAt = t
                 }
                 val frame = assembler.accept(packet.data, packet.length) ?: continue
-                if (frame.status.isNotEmpty()) _status.value = frame.status
+                if (frame.status.isNotEmpty()) {
+                    val keys = listOf("FocusMode", "FocusSupport", "LensStatus", "ExposureMode")
+                    val before = keys.map { _status.value[it] }
+                    _status.value = frame.status
+                    val after = keys.map { frame.status[it] }
+                    if (before != after) Log.d("M1Status", keys.zip(after).joinToString { (k, v) -> "$k=$v" })
+                }
                 val t0 = System.nanoTime()
                 val decodedBmp = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size, options) ?: continue
                 val bitmap = if (frame.partial) {

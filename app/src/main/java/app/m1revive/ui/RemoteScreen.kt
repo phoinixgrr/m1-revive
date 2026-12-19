@@ -126,6 +126,9 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
         grid = GridStyle.entries.getOrElse(gridIndex) { GridStyle.OFF },
         faces = faces, faceAf = faceAf, smile = smile,
         motion = motion, manualFocus = mode != null && status["FocusMode"] == "MF",
+        // FAR/NEAR are only for lenses with no focus ring (the camera reports FocusSupport 2). On a lens with
+        // a ring the camera ignores them, and they may upset the lens.
+        mfButtons = mode != null && status["FocusMode"] == "MF" && status["FocusSupport"] == "2",
     )
 
     val live = @Composable { m: Modifier ->

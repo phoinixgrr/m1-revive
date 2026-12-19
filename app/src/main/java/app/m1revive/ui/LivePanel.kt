@@ -71,7 +71,7 @@ enum class GridStyle(val label: String) {
 data class AssistUi(
     val peaking: Boolean, val peakColor: Color, val zebra: Boolean, val falseColor: Boolean,
     val scope: Int, val grid: GridStyle, val faces: Boolean, val faceAf: Boolean, val smile: Boolean,
-    val motion: Boolean = false, val manualFocus: Boolean = false,
+    val motion: Boolean = false, val manualFocus: Boolean = false, val mfButtons: Boolean = false,
 )
 
 /** The small switches down the edge of the live view. */
@@ -236,7 +236,7 @@ fun LivePanel(
                 drawRect(Amber, topLeft = Offset(p.x - s / 2, p.y - s / 2), size = Size(s, s), style = Stroke(width = 2.dp.toPx()))
             }
         }
-        if (assist.manualFocus) {
+        if (assist.mfButtons) {
             Column(
                 Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
