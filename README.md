@@ -7,10 +7,11 @@ others). Where it does install, it can't join the camera's Wi-Fi on Android 10+.
 scratch. It needs no account and has no cloud or tracking, and the APK is about 2 MB.
 
 <p>
-  <img src="docs/screenshots/remote.png" width="24%" alt="Remote control with live view">
-  <img src="docs/screenshots/photos.png" width="24%" alt="Photos on the card, grouped by day">
-  <img src="docs/screenshots/share.png" width="24%" alt="Sharing options">
-  <img src="docs/screenshots/edit.png" width="24%" alt="Quick editor">
+  <img src="docs/screenshots/welcome.png" width="19%" alt="Welcome screen with the Connect button">
+  <img src="docs/screenshots/remote.png" width="19%" alt="Remote control with live view">
+  <img src="docs/screenshots/photos.png" width="19%" alt="Photos on the card, grouped by day">
+  <img src="docs/screenshots/share.png" width="19%" alt="Sharing options">
+  <img src="docs/screenshots/edit.png" width="19%" alt="Quick editor">
 </p>
 
 ## Features
