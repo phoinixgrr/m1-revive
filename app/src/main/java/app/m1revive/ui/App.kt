@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import android.content.res.Configuration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -275,6 +277,14 @@ private fun ConnectedScreen(vm: CameraViewModel, state: ConnState.Connected) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val context = LocalContext.current
     LaunchedEffect(Unit) { vm.intents.collect { context.startActivity(it) } }
+
+    // The screen stays on in every tab while connected: downloads and merges in Photos take minutes.
+    val keepAwake by vm.prefs.keepAwake.flow.collectAsStateWithLifecycle()
+    val view = LocalView.current
+    DisposableEffect(keepAwake) {
+        view.keepScreenOn = keepAwake
+        onDispose { view.keepScreenOn = false }
+    }
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val destinations = listOf<Triple<String, androidx.compose.ui.graphics.vector.ImageVector, Int>>(

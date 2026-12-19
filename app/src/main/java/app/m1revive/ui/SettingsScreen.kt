@@ -55,7 +55,7 @@ fun SettingsScreen(vm: CameraViewModel) {
 
         Header("Shooting")
         SwitchRow("Shutter sound", "A click when you take a photo from the phone", sound, { vm.prefs.shutterSound.value = it })
-        SwitchRow("Keep the screen on", "While the Remote tab is open", keepAwake, { vm.prefs.keepAwake.value = it })
+        SwitchRow("Keep the screen on", "While connected, in every tab", keepAwake, { vm.prefs.keepAwake.value = it })
 
         Header("Photos")
         SwitchRow(

@@ -108,7 +108,6 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     val faceAf by vm.faceAf.collectAsStateWithLifecycle()
     val smile by vm.smileShutter.collectAsStateWithLifecycle()
     val peakIndex by vm.prefs.peakColor.flow.collectAsStateWithLifecycle()
-    val keepAwake by vm.prefs.keepAwake.flow.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<RemoteSheet?>(null) }
     var dial by remember { mutableStateOf<DialTarget?>(null) }
     val mode = status["ExposureMode"]
@@ -117,12 +116,6 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     val dialTarget = dial
     LaunchedEffect(mode, dialTarget) {
         if (dialTarget != null && !dialTarget.setting.editableIn(mode)) dial = null
-    }
-
-    val view = LocalView.current
-    DisposableEffect(keepAwake) {
-        view.keepScreenOn = keepAwake
-        onDispose { view.keepScreenOn = false }
     }
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
