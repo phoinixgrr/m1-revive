@@ -1,0 +1,78 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # Signing and publishing run only when the release key is stored as repo secrets.
+      HAS_KEY: ${{ secrets.M1_KEYSTORE_B64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.2 build-tools;37.0.0"
+
+      - name: Version from tag
+        run: echo "M1_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        if: env.HAS_KEY == 'true'
+        env:
+          M1_KEYSTORE_B64: ${{ secrets.M1_KEYSTORE_B64 }}
+        run: |
+          echo "$M1_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "M1_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Test and build
+        env:
+          M1_KEYSTORE_PASSWORD: ${{ secrets.M1_KEYSTORE_PASSWORD }}
+          M1_KEY_ALIAS: ${{ secrets.M1_KEY_ALIAS }}
+          M1_KEY_PASSWORD: ${{ secrets.M1_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Verify signature
+        if: env.HAS_KEY == 'true'
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+
+      - name: Package
+        if: env.HAS_KEY == 'true'
+        run: |
+          APK="m1-revive-$M1_VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          sha256sum "$APK" > "$APK.sha256"
+          echo "APK=$APK" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$APK" "$APK.sha256" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
+              --title "M1 Revive $M1_VERSION" \
+              --notes-file .github/release-notes.md \
+              --verify-tag
+          fi
+
+      - name: No signing key
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::Built and tested $GITHUB_REF_NAME. No M1_KEYSTORE_B64 secret, so the signed APK must be attached to the release by hand."
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

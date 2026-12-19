@@ -20,8 +20,11 @@ android {
         applicationId = "app.m1revive"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI passes the version from the git tag (v1.2.3 -> 1.2.3, code 10203).
+        val version = secret("M1_VERSION") ?: "0.0.1"
+        versionName = version
+        versionCode = (version.split('.').map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)).take(3)
+            .let { (a, b, c) -> a * 10000 + b * 100 + c }.coerceAtLeast(1)
     }
 
     signingConfigs {
