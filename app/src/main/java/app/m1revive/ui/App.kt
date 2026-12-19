@@ -1,5 +1,9 @@
 package app.m1revive.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,13 +64,20 @@ fun M1App(vm: CameraViewModel, onConnect: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         when (val c = conn) {
             is ConnState.Connected -> ConnectedScreen(vm, c)
-            else -> ConnectScreen(
-                state = c,
-                hasSavedCamera = vm.hasSavedCamera,
-                onConnect = onConnect,
-                onCancel = vm::cancelConnect,
-                onForget = vm::forgetCamera,
-            )
+            else -> {
+                val watching by vm.autoWatching.collectAsStateWithLifecycle()
+                val autoConnect by vm.prefs.autoConnect.flow.collectAsStateWithLifecycle()
+                ConnectScreen(
+                    state = c,
+                    hasSavedCamera = vm.hasSavedCamera,
+                    watching = watching,
+                    autoConnect = autoConnect,
+                    onAutoConnect = vm::setAutoConnect,
+                    onConnect = onConnect,
+                    onCancel = vm::cancelConnect,
+                    onForget = vm::forgetCamera,
+                )
+            }
         }
     }
 }
@@ -75,6 +86,9 @@ fun M1App(vm: CameraViewModel, onConnect: () -> Unit) {
 private fun ConnectScreen(
     state: ConnState,
     hasSavedCamera: Boolean,
+    watching: Boolean,
+    autoConnect: Boolean,
+    onAutoConnect: (Boolean) -> Unit,
     onConnect: () -> Unit,
     onCancel: () -> Unit,
     onForget: () -> Unit,
@@ -114,6 +128,7 @@ private fun ConnectScreen(
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Button(onClick = onConnect, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Try again") }
+                    if (watching) WatchingHint("Will reconnect when the camera is switched on.")
                     if (state.offerForget) {
                         OutlinedButton(onClick = onForget, modifier = Modifier.fillMaxWidth()) {
                             Text("Forget camera and pair again")
@@ -126,7 +141,25 @@ private fun ConnectScreen(
                     Button(onClick = onConnect, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                         Text("Connect to camera", style = MaterialTheme.typography.titleMedium)
                     }
-                    Tips()
+                    if (watching) WatchingHint("Looking for your camera. Switch it on and it connects by itself.")
+                    else Tips()
+                }
+            }
+
+            if (hasSavedCamera && state !is ConnState.Connecting) {
+                Row(
+                    Modifier.fillMaxWidth().toggleable(value = autoConnect, role = Role.Switch, onValueChange = onAutoConnect),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Connect automatically", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "When the app is open and the camera is switched on",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = autoConnect, onCheckedChange = null)
                 }
             }
 
@@ -139,6 +172,14 @@ private fun ConnectScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun WatchingHint(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

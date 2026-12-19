@@ -130,6 +130,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val liveJobs = mutableListOf<Job>()
     private var remoteWanted = false
 
+    // Auto-connect: while the app is in the foreground and not connected, wait for the paired
+    // camera's Bluetooth advertising and connect when it appears.
+    private var foreground = false
+    private var autoJob: Job? = null
+    private var autoHeld = false // after Disconnect/Cancel, until the app is next opened
+    private var autoRetryAt = 0L // after a failed automatic attempt
+
+    private val _autoWatching = MutableStateFlow(false)
+
+    /** True while waiting for the paired camera to be switched on. */
+    val autoWatching: StateFlow<Boolean> = _autoWatching.asStateFlow()
+
     private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
@@ -145,8 +157,57 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Connection ----------------
 
-    fun connect() {
+    fun setForeground(on: Boolean) {
+        if (on && !foreground) autoHeld = false
+        foreground = on
+        updateAutoConnect()
+    }
+
+    fun setAutoConnect(on: Boolean) {
+        prefs.autoConnect.value = on
+        if (on) autoHeld = false
+        updateAutoConnect()
+    }
+
+    private fun updateAutoConnect() {
+        val ctx = getApplication<Application>()
+        val idle = connection == null && connectJob?.isActive != true
+        val want = foreground && idle && !autoHeld && prefs.autoConnect.value && hasSavedCamera &&
+            isBluetoothOn && ctx.hasRequiredPermissions()
+        if (!want) {
+            autoJob?.cancel()
+            autoJob = null
+            _autoWatching.value = false
+            return
+        }
+        if (autoJob?.isActive == true) return
+        autoJob = viewModelScope.launch {
+            _autoWatching.value = true
+            try {
+                delay((autoRetryAt - SystemClock.uptimeMillis()).coerceAtLeast(0))
+                connector.waitForSavedCamera()
+                Log.i(TAG, "auto-connect: camera seen")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "auto-connect scan", e)
+                return@launch
+            } finally {
+                _autoWatching.value = false
+            }
+            autoJob = null
+            connect(auto = true)
+        }
+    }
+
+    fun connect() = connect(auto = false)
+
+    private fun connect(auto: Boolean) {
         if (connectJob?.isActive == true || connection != null) return
+        Log.i(TAG, if (auto) "connect: automatic" else "connect: requested")
+        autoJob?.cancel()
+        autoJob = null
+        _autoWatching.value = false
         connectJob = viewModelScope.launch {
             try {
                 val c = connector.connect { step -> _conn.value = ConnState.Connecting(step) }
@@ -166,6 +227,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 Log.w(TAG, "connect failed", e)
                 _conn.value = ConnState.Failed(friendly(e), offerForget = e is BleException && hasSavedCamera)
+                if (auto) autoRetryAt = SystemClock.uptimeMillis() + 30_000
+            } finally {
+                connectJob = null
+                if (connection == null) updateAutoConnect()
             }
         }
     }
@@ -179,13 +244,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelConnect() {
+        autoHeld = true
         connectJob?.cancel()
         connectJob = null
         _conn.value = ConnState.Idle
+        updateAutoConnect()
     }
 
     fun disconnect() {
         val c = connection ?: return
+        autoHeld = true
         viewModelScope.launch {
             stopSequence()
             stopLiveView()
@@ -198,6 +266,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         disconnect()
         connector.forget()
         _conn.value = ConnState.Idle
+        updateAutoConnect()
     }
 
     private fun watchSession(c: CameraConnection) {
@@ -222,6 +291,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         cardIndexed = false
         thumbs.evictAll()
         _conn.value = next
+        updateAutoConnect()
     }
 
     private fun friendly(e: Throwable): String = when (e) {

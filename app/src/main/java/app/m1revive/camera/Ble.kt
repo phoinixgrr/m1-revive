@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -60,6 +61,31 @@ class CameraScanner(context: Context) {
             }
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
             scanner.startScan(null, settings, callback)
+            cont.invokeOnCancellation { runCatching { scanner.stopScan(callback) } }
+        }
+    }
+
+    /**
+     * Suspends until the camera with this Bluetooth address is seen advertising, which it does
+     * whenever it is switched on. A filtered, balanced-power scan; cancel to stop it.
+     */
+    suspend fun waitFor(address: String) {
+        val scanner = adapter?.bluetoothLeScanner ?: throw BleException("Bluetooth is off")
+        suspendCancellableCoroutine { cont ->
+            val callback = object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, result: ScanResult) {
+                    if (!cont.isActive) return
+                    runCatching { scanner.stopScan(this) }
+                    cont.resume(Unit)
+                }
+
+                override fun onScanFailed(errorCode: Int) {
+                    if (cont.isActive) cont.resumeWithException(BleException("Bluetooth scan failed ($errorCode)"))
+                }
+            }
+            val filter = ScanFilter.Builder().setDeviceAddress(address).build()
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+            scanner.startScan(listOf(filter), settings, callback)
             cont.invokeOnCancellation { runCatching { scanner.stopScan(callback) } }
         }
     }

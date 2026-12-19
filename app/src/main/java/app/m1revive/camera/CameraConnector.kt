@@ -118,6 +118,12 @@ class CameraConnector(private val context: Context, private val store: PairingSt
 
     fun forget() = store.clear()
 
+    /** Waits until the paired camera is switched on nearby. Returns at once if none is paired. */
+    suspend fun waitForSavedCamera() {
+        val saved = store.load() ?: return
+        scanner.waitFor(saved.address)
+    }
+
     private suspend fun openLink(saved: Pairing?, onStep: (ConnectStep) -> Unit): GattLink {
         var lastError: Throwable? = null
         // Known camera: connect straight to its address, no scan needed.

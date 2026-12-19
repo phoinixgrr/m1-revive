@@ -34,6 +34,7 @@ The story behind it: [My YI M1 Was Abandoned, So I Had AI Help Me Write It a New
 
 **Remote**
 - Connect with one tap: the camera is found over Bluetooth and the phone joins its Wi-Fi automatically.
+- Auto-connect: with the app open, switching the paired camera on is enough. It can be turned off.
 - Live view, tap to focus, remote shutter (the volume keys work as a shutter too).
 - Every setting: mode, shutter, aperture, ISO, EV, white balance, focus, drive, metering, format, size, aspect,
   color style.
@@ -64,7 +65,8 @@ Download the APK from [Releases](../../releases) and open it on your phone. Requ
 4. Press **Accept** on the camera when it asks to pair. This is needed only once.
 5. When Android asks to join `YI_M1_xxxxxx`, tap **Connect**.
 
-After that, connecting takes a few seconds and needs no input on the camera.
+After that, the app connects by itself whenever it's open and the camera is switched on (turn off
+**Connect automatically** on the connect screen if you'd rather tap).
 
 ## Troubleshooting
 

@@ -30,6 +30,9 @@ class Prefs(context: Context) {
     val histogram = bool("histogram", false)
     val autoSave = bool("auto_save", false)
 
+    /** Connect on its own when the paired camera is switched on near the phone. */
+    val autoConnect = bool("auto_connect", true)
+
     /** Seconds between time-lapse shots. */
     val intervalSeconds = int("interval_s", 5)
 
