@@ -4,6 +4,10 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import app.m1revive.CreateKind
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -102,6 +106,7 @@ fun GalleryScreen(vm: CameraViewModel) {
     val g by vm.gallery.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var selected by remember { mutableStateOf(setOf<String>()) }
+    var creating by remember { mutableStateOf<List<CameraFile>?>(null) }
     var viewingIndex by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf<CameraFile?>(null) }
     var sharing by remember { mutableStateOf<List<CameraFile>?>(null) }
@@ -232,6 +237,7 @@ fun GalleryScreen(vm: CameraViewModel) {
         if (selecting) {
             val files = visible.filter { it.path in selected }
             ActionBar(
+                onCreate = { creating = files },
                 onShare = { sharing = files },
                 onSave = { vm.save(files, includeRaw = files.any { it.rawSibling != null }); selected = emptySet() },
                 onDelete = { confirmDelete = files },
@@ -255,6 +261,14 @@ fun GalleryScreen(vm: CameraViewModel) {
     }
 
     editing?.let { file -> EditorScreen(file, vm, onClose = { editing = null }) }
+
+    creating?.let { files ->
+        CreateDialog(
+            files = files,
+            onPick = { kind, fps -> vm.create(files, kind, fps); creating = null; selected = emptySet() },
+            onDismiss = { creating = null },
+        )
+    }
 
     sharing?.let { files ->
         ShareDialog(
@@ -315,16 +329,63 @@ private fun SelectionBar(count: Int, onClear: () -> Unit, onSelectAll: () -> Uni
 }
 
 @Composable
-private fun ActionBar(onShare: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit) {
+private fun ActionBar(onCreate: () -> Unit, onShare: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onShare, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Share, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text("Share")
             }
-            OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text("Save to phone") }
+            OutlinedButton(onClick = onCreate, modifier = Modifier.weight(1f)) { Text("Create") }
+            OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text("Save") }
             IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete from camera") }
         }
     }
+}
+
+/** Choose what to make from the selected photos. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreateDialog(files: List<CameraFile>, onPick: (CreateKind, Int) -> Unit, onDismiss: () -> Unit) {
+    val jpgs = files.count { !it.isRaw }
+    var fps by remember { mutableStateOf(12) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create from $jpgs photo${if (jpgs == 1) "" else "s"}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (files.size != jpgs) {
+                    Text("RAW files are skipped; only the JPG photos are used.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                CreateKind.entries.forEach { kind ->
+                    val ok = jpgs in kind.minPhotos..kind.maxPhotos
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable(enabled = ok) { onPick(kind, fps) }
+                            .alpha(if (ok) 1f else 0.45f).padding(12.dp),
+                    ) {
+                        Text(kind.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(kind.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!ok) {
+                            Text(
+                                if (jpgs < kind.minPhotos) "Pick at least ${kind.minPhotos}" else "Up to ${kind.maxPhotos} at a time",
+                                style = MaterialTheme.typography.labelSmall, color = Amber,
+                            )
+                        }
+                    }
+                }
+                Text("Video speed", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(6, 12, 24).forEach { f ->
+                        FilterChip(selected = fps == f, onClick = { fps = f }, label = { Text("$f photos/s") })
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -43,6 +43,26 @@ class PhotoStore(private val context: Context) {
     fun <T> openReadWrite(uri: Uri, block: (java.io.FileDescriptor) -> T): T? =
         runCatching { resolver.openFileDescriptor(uri, "rw")?.use { block(it.fileDescriptor) } }.getOrNull()
 
+    /** Copies a finished video into Movies/M1 Revive. */
+    fun saveVideo(name: String, source: File): Uri {
+        val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/M1 Revive/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(videos, values) ?: throw IllegalStateException("Can't create $name")
+        try {
+            resolver.openOutputStream(uri)!!.use { out -> source.inputStream().use { it.copyTo(out) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
+        } catch (e: Throwable) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
     fun find(name: String, album: String = ALBUM): Uri? {
         resolver.query(
             collection,
@@ -92,6 +112,7 @@ class PhotoStore(private val context: Context) {
     companion object {
         const val ALBUM = "DCIM/M1 Revive/"
         const val EDITED_ALBUM = "DCIM/M1 Revive/Edited/"
+        const val CREATED_ALBUM = "DCIM/M1 Revive/Created/"
 
         /**
          * The camera has no time zone: its timestamps are local wall-clock seconds written as if they

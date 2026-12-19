@@ -964,6 +964,103 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun savedNames(): Set<String> = photos.savedNames()
 
+    // ---------------- Creating: HDR, star trails, smooth, video ----------------
+
+    /**
+     * Makes something new out of the chosen photos (JPGs, in the order they were taken) and saves it to
+     * the phone. Photos are fetched one at a time, so even a long run uses little memory.
+     */
+    fun create(files: List<CameraFile>, kind: CreateKind, fps: Int = 12) {
+        val c = connection ?: return
+        val sources = files.filter { !it.isRaw }.sortedWith(compareBy({ it.epochSeconds }, { it.name }))
+        if (sources.size < kind.minPhotos) {
+            _messages.tryEmit("${kind.title}: pick at least ${kind.minPhotos} JPG photos")
+            return
+        }
+        if (sources.size > kind.maxPhotos) {
+            _messages.tryEmit("${kind.title}: up to ${kind.maxPhotos} photos at a time")
+            return
+        }
+        viewModelScope.launch {
+            val tmp = java.io.File(getApplication<Application>().cacheDir, "create.mp4")
+            try {
+                val full = kind == CreateKind.HDR || (kind != CreateKind.VIDEO && sources.size <= 8)
+                val size = if (full) CameraHttp.Size.ORIGINAL else CameraHttp.Size.PREVIEW
+                val edge = when (kind) { CreateKind.VIDEO -> 1280; CreateKind.HDR -> 1600; else -> 2560 }
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+
+                suspend fun fetch(i: Int): Bitmap {
+                    _busy.value = "Getting photo ${i + 1} of ${sources.size}…"
+                    val bytes = c.http.fileBytes(sources[i], size)
+                    return withContext(Dispatchers.Default) { PhotoStore.decodeScaled(bytes, edge) } ?: error("Can't read ${sources[i].name}")
+                }
+
+                val uri: Uri
+                val mime: String
+                when (kind) {
+                    CreateKind.VIDEO -> {
+                        var writer: Creator.VideoWriter? = null
+                        try {
+                            for (i in sources.indices) {
+                                val bmp = fetch(i)
+                                if (writer == null) {
+                                    val scale = minOf(1f, 1280f / maxOf(bmp.width, bmp.height))
+                                    writer = Creator.VideoWriter(tmp, (bmp.width * scale).toInt() / 2 * 2, (bmp.height * scale).toInt() / 2 * 2, fps)
+                                }
+                                _busy.value = "Adding frame ${i + 1} of ${sources.size}…"
+                                withContext(Dispatchers.Default) { writer.add(bmp) }
+                                bmp.recycle()
+                            }
+                        } finally {
+                            _busy.value = "Finishing the video…"
+                            withContext(Dispatchers.Default) { writer?.finish() }
+                        }
+                        uri = withContext(Dispatchers.IO) { photos.saveVideo("M1R_timelapse_$stamp.mp4", tmp) }
+                        mime = "video/mp4"
+                    }
+                    CreateKind.HDR -> {
+                        val frames = sources.indices.map { fetch(it) }
+                        _busy.value = "Merging ${frames.size} exposures…"
+                        val merged = withContext(Dispatchers.Default) { Creator.hdr(frames) { done, total -> _busy.value = "Merging exposure ${done + 1} of $total…" } }
+                        uri = withContext(Dispatchers.IO) { saveCreated("M1R_HDR_$stamp.jpg", merged) }
+                        mime = "image/jpeg"
+                    }
+                    else -> {
+                        val stack = Creator.Stack(kind)
+                        for (i in sources.indices) {
+                            val bmp = fetch(i)
+                            _busy.value = "Stacking photo ${i + 1} of ${sources.size}…"
+                            withContext(Dispatchers.Default) { stack.add(bmp) }
+                            bmp.recycle()
+                        }
+                        val merged = withContext(Dispatchers.Default) { stack.result() }
+                        val tag = if (kind == CreateKind.TRAILS) "trails" else "smooth"
+                        uri = withContext(Dispatchers.IO) { saveCreated("M1R_${tag}_$stamp.jpg", merged) }
+                        mime = "image/jpeg"
+                    }
+                }
+                _messages.tryEmit("Saved ${kind.title.lowercase()}")
+                _intents.tryEmit(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "create ${kind.name} failed", e)
+                _messages.tryEmit("${kind.title}: ${friendly(e)}")
+            } finally {
+                tmp.delete()
+                _busy.value = null
+            }
+        }
+    }
+
+    private fun saveCreated(name: String, bitmap: Bitmap): Uri =
+        photos.saveToAlbum(name, "image/jpeg", System.currentTimeMillis(), PhotoStore.CREATED_ALBUM) { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 93, out)
+        }
+
     // ---------------- Sharing & editing ----------------
 
     /**
