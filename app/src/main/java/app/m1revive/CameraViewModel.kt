@@ -621,6 +621,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun autoFocus() {
         val c = connection ?: return
+        if (_status.value["FocusMode"] == "MF") {
+            _messages.tryEmit("Autofocus is off in manual focus. Turn the lens ring, or switch Focus to S-AF")
+            return
+        }
         viewModelScope.launch {
             runCatching { c.http.autoFocus() }.onFailure { _messages.tryEmit("Focus: ${friendly(it)}") }
         }
