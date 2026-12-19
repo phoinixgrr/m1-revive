@@ -6,6 +6,7 @@ import android.net.Network
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +20,7 @@ import java.net.SocketTimeoutException
 
 class LiveFrame(
     val bitmap: Bitmap, val receivedAt: Long, val fps: Float, val histogram: IntArray?,
-    val overlay: Bitmap? = null, val waveform: Bitmap? = null,
+    val overlay: Bitmap? = null, val focus: Float? = null,
 )
 
 /** 64-bin luminance histogram of a downscaled copy of the frame. */
@@ -63,7 +64,9 @@ class LiveViewReceiver(private val network: Network?) {
 
     /** Set while the histogram overlay is visible. */
     @Volatile var computeHistogram = false
-    @Volatile var computeWaveform = false
+    /** Where the focus meter looks, 0..1 across the picture. */
+    @Volatile var meterX = 0.5f
+    @Volatile var meterY = 0.5f
     @Volatile var falseColor = false
 
     /** Called with each new picture, on the receiver thread (used by face detection). */
@@ -78,14 +81,44 @@ class LiveViewReceiver(private val network: Network?) {
     @Volatile var lastFrameAt = 0L
         private set
 
+    /** The newest assist results, carried onto each new picture. Written by the assist thread only. */
+    private class Assist(val histogram: IntArray?, val overlay: Bitmap?, val focus: Float?)
+    @Volatile private var latestAssist: Assist? = null
+
+    /** Pictures waiting for the assist thread; only the newest matters, older ones are skipped. */
+    private val toAssist = kotlinx.coroutines.channels.Channel<Bitmap>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private var assistThread: java.util.concurrent.ExecutorService? = null
+    private var assistJob: Job? = null
+
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
+        // One fixed thread for the assist work: peaking remembers the last frames between calls.
+        val exec = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "m1-assist") }
+        assistThread = exec
+        assistJob = scope.launch(exec.asCoroutineDispatcher()) { assistLoop() }
         job = scope.launch(Dispatchers.IO) { receive() }
     }
 
     fun stop() {
         job?.cancel()
         job = null
+        assistJob?.cancel()
+        assistJob = null
+        assistThread?.shutdown()
+        assistThread = null
+        latestAssist = null
+    }
+
+    private suspend fun assistLoop() {
+        for (bitmap in toAssist) {
+            val manual = _status.value["FocusMode"] == "MF"
+            val wantsOverlay = peaking || zebra || falseColor || manual
+            val histogram = if (computeHistogram) luminanceHistogram(bitmap) else null
+            val result = if (wantsOverlay) {
+                assistOverlay(bitmap, peaking, zebra, peakColor, falseColor, manual, meterX, meterY)
+            } else null
+            latestAssist = if (histogram != null || result != null) Assist(histogram, result?.overlay, result?.focus) else null
+        }
     }
 
     private fun CoroutineScope.receive() {
@@ -154,10 +187,9 @@ class LiveViewReceiver(private val network: Network?) {
                     shownInWindow = 0
                 }
                 lastFrameAt = now
-                val histogram = if (computeHistogram) luminanceHistogram(bitmap) else null
-                val overlay = if (peaking || zebra || falseColor) assistOverlay(bitmap, peaking, zebra, peakColor, falseColor) else null
-                val waveform = if (computeWaveform) waveformBitmap(bitmap) else null
-                _frame.value = LiveFrame(bitmap, now, fps, histogram, overlay, waveform)
+                toAssist.trySend(bitmap)
+                val assist = latestAssist
+                _frame.value = LiveFrame(bitmap, now, fps, assist?.histogram, assist?.overlay, assist?.focus)
                 onFrame?.invoke(bitmap)
             }
         } catch (e: Exception) {

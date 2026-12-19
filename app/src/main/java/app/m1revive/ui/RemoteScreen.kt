@@ -122,7 +122,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     val assist = AssistUi(
         peaking = peaking,
         peakColor = Color(CameraViewModel.PEAK_COLORS[peakIndex.coerceIn(CameraViewModel.PEAK_COLORS.indices)]),
-        zebra = zebra, falseColor = falseColor, scope = scope,
+        zebra = zebra, falseColor = falseColor, scope = scope.coerceAtMost(1),
         grid = GridStyle.entries.getOrElse(gridIndex) { GridStyle.OFF },
         faces = faces, faceAf = faceAf, smile = smile,
         motion = motion, manualFocus = mode != null && status["FocusMode"] == "MF",
@@ -136,7 +136,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
                     AssistChip.PEAK -> { vm.prefs.peaking.value = !peaking; vm.applyAssist() }
                     AssistChip.ZEBRA -> { vm.prefs.zebra.value = !zebra; vm.applyAssist() }
                     AssistChip.FALSE -> vm.setFalseColor(!falseColor)
-                    AssistChip.SCOPE -> vm.setScope((scope + 1) % 3)
+                    AssistChip.SCOPE -> vm.setScope(if (scope == 0) 1 else 0)
                     AssistChip.GRID -> vm.prefs.gridStyle.value = (gridIndex + 1) % GridStyle.entries.size
                     AssistChip.FACE -> vm.setFaces(!faces)
                 }

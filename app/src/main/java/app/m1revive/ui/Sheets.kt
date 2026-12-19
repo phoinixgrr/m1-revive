@@ -110,15 +110,9 @@ internal fun AssistSheet(vm: CameraViewModel, onDismiss: () -> Unit) {
                 "False colour", "Exposure map: purple and blue crushed, green middle grey, pink skin, yellow and red clipping",
                 falseColor, { vm.setFalseColor(it) },
             )
-            Text("Scope", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Off", "Histogram", "Waveform").forEachIndexed { i, label ->
-                    FilterChip(selected = scope == i, onClick = { vm.setScope(i) }, label = { Text(label) })
-                }
-            }
-            Text(
-                "The waveform shows brightness across the width of the picture: bright at the top, dark at the bottom.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            SwitchRow(
+                "Exposure meter", "A histogram with a plain verdict: too bright, too dark, or highlights lost",
+                scope != 0, { vm.setScope(if (it) 1 else 0) },
             )
             Text("Grid", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,7 +76,7 @@ data class AssistUi(
 
 /** The small switches down the edge of the live view. */
 enum class AssistChip(val label: String) {
-    PEAK("PEAK"), ZEBRA("ZEBRA"), FALSE("FALSE"), SCOPE("SCOPE"), GRID("GRID"), FACE("FACE"),
+    PEAK("PEAK"), ZEBRA("ZEBRA"), FALSE("FALSE"), SCOPE("EXPO"), GRID("GRID"), FACE("FACE"),
 }
 
 /**
@@ -201,7 +202,7 @@ fun LivePanel(
             )
             AssistChip.entries.forEach { chip ->
                 val label = when (chip) {
-                    AssistChip.SCOPE -> when (assist.scope) { 1 -> "HIST"; 2 -> "WAVE"; else -> "SCOPE" }
+                    AssistChip.SCOPE -> "EXPO"
                     else -> chip.label
                 }
                 SwitchChip(label, on.getValue(chip)) { onChip(chip) }
@@ -223,9 +224,11 @@ fun LivePanel(
                 if (zoom > 1.05f) Tag("%.1f×".format(zoom), Amber)
             }
         }
-        when (assist.scope) {
-            1 -> LiveHistogram(frameState, Modifier.align(Alignment.BottomEnd).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + liftBottom).size(width = 128.dp, height = 56.dp))
-            2 -> Waveform(frameState, Modifier.align(Alignment.BottomEnd).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + liftBottom).size(width = 160.dp, height = 72.dp))
+        if (assist.scope != 0) {
+            ExposureMeter(frameState, Modifier.align(Alignment.BottomEnd).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + liftBottom).width(150.dp))
+        }
+        if (assist.manualFocus) {
+            FocusMeter(frameState, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 40.dp + liftBottom).width(132.dp))
         }
         focusMark?.let { p ->
             Canvas(Modifier.fillMaxSize()) {
@@ -343,20 +346,6 @@ private fun FacesOverlay(frameState: State<LiveFrame?>, facesState: State<List<F
     }
 }
 
-@Composable
-private fun Waveform(frameState: State<LiveFrame?>, modifier: Modifier) {
-    Canvas(modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp))) {
-        // Guide lines at 0, 25, 50, 75 and 100 % brightness.
-        for (i in 0..4) {
-            val y = size.height * i / 4f
-            drawLine(Color.White.copy(alpha = 0.18f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-        }
-        frameState.value?.waveform?.let {
-            drawImage(it.asImageBitmap(), dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Low)
-        }
-    }
-}
-
 /** Draws the newest frame and its assist overlay; the frame is read only in draw, not in composition. */
 @Composable
 private fun LiveImage(frameState: State<LiveFrame?>, showOverlay: Boolean) {
@@ -449,24 +438,89 @@ private fun GridOverlay(style: GridStyle) {
     }
 }
 
+/**
+ * The exposure of the picture in plain words. The histogram shows how much of the picture sits at each
+ * brightness, dark on the left to bright on the right; the line under it says whether that looks right.
+ */
 @Composable
-private fun LiveHistogram(frameState: State<LiveFrame?>, modifier: Modifier) {
+private fun ExposureMeter(frameState: State<LiveFrame?>, modifier: Modifier) {
     val bins = frameState.value?.histogram ?: return
-    Canvas(modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp)).padding(4.dp)) {
-        val max = (bins.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
-        val total = bins.sum().coerceAtLeast(1)
-        val bw = size.width / bins.size
-        // Tint the end bins when a visible share of pixels is clipped to white or black.
-        val whiteClipped = (bins[bins.size - 1] + bins[bins.size - 2]) * 100 / total >= 2
-        val blackClipped = (bins[0] + bins[1]) * 100 / total >= 5
-        bins.forEachIndexed { i, v ->
-            val h = size.height * (v / max)
-            val color = when {
-                whiteClipped && i >= bins.size - 2 -> Color(0xFFFF5252)
-                blackClipped && i <= 1 -> Color(0xFF64B5F6)
-                else -> Color.White.copy(alpha = 0.85f)
+    val total = bins.sum().coerceAtLeast(1)
+    val last = bins.size - 1
+    val lostHighlights = (bins[last] + bins[last - 1]) * 100f / total // luma 248 and up: pure white
+    val lostShadows = (bins[0] + bins[1]) * 100f / total // luma below 8: pure black
+    var mean = 0f
+    bins.forEachIndexed { i, v -> mean += i * v }
+    mean = mean / total / last * 255f
+
+    val (verdict, tint) = when {
+        lostHighlights >= 3f -> "Highlights lost: lower EV" to Color(0xFFFF5252)
+        lostShadows >= 15f -> "Shadows lost: raise EV" to Color(0xFF64B5F6)
+        mean > 175f -> "Bright: try a lower EV" to Color(0xFFFFB74D)
+        mean < 65f -> "Dark: try a higher EV" to Color(0xFFFFB74D)
+        else -> "Exposure looks good" to NeonGreen
+    }
+    Column(
+        modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+            val peak = (bins.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
+            val bw = size.width / bins.size
+            bins.forEachIndexed { i, v ->
+                val h = size.height * (v / peak).coerceAtMost(1f)
+                val color = when {
+                    lostHighlights >= 3f && i >= last - 1 -> Color(0xFFFF5252)
+                    lostShadows >= 15f && i <= 1 -> Color(0xFF64B5F6)
+                    else -> Color.White.copy(alpha = 0.85f)
+                }
+                drawRect(color, topLeft = Offset(i * bw, size.height - h), size = Size(bw + 0.5f, h))
             }
-            drawRect(color, topLeft = Offset(i * bw, size.height - h), size = Size(bw, h))
+        }
+        // The brightness axis, so left and right mean something.
+        Box(
+            Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black, Color.White))),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("dark", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.6f))
+            Text("bright", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.6f))
+        }
+        Text(verdict, style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/**
+ * How sharp the picture is around the metering spot (the centre, or where you last tapped) while you focus
+ * by hand. The bar is measured against the best it has reached lately, so turn the ring until it is full:
+ * the tick marks that best. A tap on the picture moves the spot.
+ */
+@Composable
+private fun FocusMeter(frameState: State<LiveFrame?>, modifier: Modifier) {
+    val score = frameState.value?.focus ?: return
+    val best = remember { floatArrayOf(0f) }
+    best[0] = maxOf(score, best[0] * 0.992f) // forgets slowly, so a changed scene recovers within seconds
+    val fill = if (best[0] > 1f) (score / best[0]).coerceIn(0f, 1f) else 0f
+    val color = when {
+        fill >= 0.9f -> NeonGreen
+        fill >= 0.6f -> Amber
+        else -> Color.White.copy(alpha = 0.7f)
+    }
+    Column(
+        modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("FOCUS", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+            Text(
+                if (fill >= 0.9f) "sharp" else if (best[0] > 1f) "${(fill * 100).roundToInt()}%" else "…",
+                style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+            drawRoundRect(Color.White.copy(alpha = 0.18f), size = size, cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+            if (fill > 0f) drawRoundRect(color, size = Size(size.width * fill, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+            drawRect(Color.White, topLeft = Offset(size.width - 2.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
         }
     }
 }

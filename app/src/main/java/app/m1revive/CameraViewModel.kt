@@ -329,7 +329,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 0 off, 1 histogram, 2 waveform. */
+    /** 0 off, 1 exposure meter. */
     fun setScope(mode: Int) {
         prefs.scope.value = mode
         applyAssist()
@@ -347,8 +347,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.zebra = prefs.zebra.value
             it.falseColor = prefs.falseColor.value
             it.peakColor = PEAK_COLORS[prefs.peakColor.value.coerceIn(PEAK_COLORS.indices)]
-            it.computeHistogram = prefs.scope.value == 1
-            it.computeWaveform = prefs.scope.value == 2
+            it.computeHistogram = prefs.scope.value != 0
         }
     }
 
@@ -396,6 +395,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { delay(1_200); subjectTracker.stop() }
             return
         }
+        live?.let { it.meterX = s.x; it.meterY = s.y } // the focus meter follows the subject
         val now = SystemClock.uptimeMillis()
         val last = lastTrackPoint
         val moved = last == null || kotlin.math.hypot(s.x - last.first, s.y - last.second) > 0.05f
@@ -658,7 +658,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun focusAt(nx: Float, ny: Float) {
         val c = connection ?: return
         // In manual focus the picture is focused by hand; a tap must not start an autofocus run.
-        if (_status.value["FocusMode"] == "MF") return
+        // It moves the focus meter to the tapped spot instead.
+        if (_status.value["FocusMode"] == "MF") {
+            live?.let { it.meterX = nx; it.meterY = ny }
+            return
+        }
         val aspect = _status.value["ImageAspect"]
         val x = if (aspect == "4:3" || aspect == "1:1" || aspect == null) 40 + nx * 640 else nx * 720
         val y = ny * 480
