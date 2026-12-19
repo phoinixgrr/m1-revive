@@ -580,35 +580,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private var afWarnedOn: CameraHttp? = null
 
-    private val _ringFixOffer = MutableStateFlow(false)
-
-    /** True when MF was chosen after autofocus, so the lens ring is probably dead and a reset can be offered. */
-    val ringFixOffer: StateFlow<Boolean> = _ringFixOffer
-
-    fun dismissRingFix() { _ringFixOffer.value = false }
-
-    /**
-     * Brings the lens ring back by resetting the link to the camera. Found by testing: with remote control stopped,
-     * the "read camera config" command (RCGetCameraCfg) makes the camera hang and drop its Wi-Fi, which behaves like
-     * a restart and frees the ring. The app then reconnects on its own, which takes under a minute.
-     */
-    fun resetLensLink() {
-        val c = connection ?: return
-        _ringFixOffer.value = false
-        viewModelScope.launch {
-            _messages.tryEmit("Resetting the camera link. The live view comes back in under a minute")
-            runCatching { stopLiveView(); c.http.stopRemote() }
-            delay(1_000)
-            // When it works the camera stops answering and leaves the Wi-Fi network, and the app reconnects by itself.
-            runCatching { c.http.command("command" to "RCGetCameraCfg", timeoutMs = 12_000) }
-            delay(10_000)
-            if (connection === c) {
-                // Still connected: the camera answered normally and did not reset. Get the live view going again.
-                _messages.tryEmit("The camera didn't reset. Switch it off and on to free the lens ring")
-                if (remoteWanted) startRemote()
-            }
-        }
-    }
 
     fun set(setting: CameraSetting, value: String) {
         val c = connection ?: return
@@ -626,7 +597,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun warnAboutLensRing(http: CameraHttp, from: String?, to: String) {
         if (to == "MF" && http.focusRuns > 0) {
-            _ringFixOffer.value = true
+            _messages.tryEmit("Autofocus has run, so the lens ring may not work now. If it doesn't, restart the camera")
         } else if (from == "MF" && to != "MF" && afWarnedOn !== http) {
             afWarnedOn = http
             _messages.tryEmit("Heads up: once autofocus runs, the lens ring stays dead in MF until the camera restarts")
@@ -639,8 +610,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     enum class LensFix(val label: String, val hint: String) {
         CANCEL("Cancel shooting", "RCCancelShooting"),
         CANCEL1("Cancel shooting (variant)", "RCCancelShooting1"),
-        CONFIG("Read camera config", "RCGetCameraCfg"),
-        LIVEVIEW("Start live view", "StartLiveview"),
+        MF_PF("Focus mode MF+PF", "A fourth focus mode found in the firmware"),
         APERTURE("Change aperture and back", "Makes the camera talk to the lens again"),
         DIAL("Change exposure mode and back", "P, then your mode again"),
         REMOTE("Stop remote control, wait 4 s, start", "A slower restart than leaving the app"),
@@ -655,8 +625,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 when (f) {
                     LensFix.CANCEL -> http.command("command" to "RCCancelShooting")
                     LensFix.CANCEL1 -> http.command("command" to "RCCancelShooting1")
-                    LensFix.CONFIG -> http.command("command" to "RCGetCameraCfg")
-                    LensFix.LIVEVIEW -> http.command("command" to "StartLiveview")
+                    LensFix.MF_PF -> {
+                        val reply = http.command("command" to "RCFocusModeSet", "FocusMode" to "MF+PF")
+                        Log.i("M1Exp", "RCFocusModeSet MF+PF -> $reply")
+                        delay(1_500)
+                        Log.i("M1Exp", "status after: FocusMode=${_status.value["FocusMode"]} FocusSupport=${_status.value["FocusSupport"]}")
+                    }
                     LensFix.APERTURE -> {
                         val now = _status.value["Fnumber"] ?: "1.7"
                         val other = if (now == "2.0") "2.2" else "2.0"
@@ -677,7 +651,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     LensFix.ALL -> {
                         for (g in LensFix.entries) {
-                            if (g == LensFix.ALL) continue
+                            if (g == LensFix.ALL || g == LensFix.MF_PF) continue
                             run(g)
                             delay(2_000)
                         }

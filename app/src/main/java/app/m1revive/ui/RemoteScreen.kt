@@ -120,22 +120,6 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
         if (dialTarget != null && !dialTarget.setting.editableIn(mode)) dial = null
     }
 
-    val ringFixOffer by vm.ringFixOffer.collectAsStateWithLifecycle()
-    if (ringFixOffer) {
-        AlertDialog(
-            onDismissRequest = vm::dismissRingFix,
-            title = { Text("Lens ring may be locked") },
-            text = {
-                Text(
-                    "Autofocus has run, and the M1 then locks the lens ring in manual focus until it is restarted. " +
-                        "I can reset the connection to unlock it. The live view drops and comes back in under a minute.",
-                )
-            },
-            confirmButton = { TextButton(onClick = vm::resetLensLink) { Text("Reset now") } },
-            dismissButton = { TextButton(onClick = vm::dismissRingFix) { Text("Not now") } },
-        )
-    }
-
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val assist = AssistUi(
         peaking = peaking,
