@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 12 84 84" width="256" height="256" role="img" aria-label="M1 Revive">
+  <!-- Same artwork as the app's launcher icon (app/src/main/res/drawable/ic_launcher_*.xml) -->
+  <rect x="12" y="12" width="84" height="84" rx="19" fill="#16161A"/>
+  <path fill="#F2F2F2" d="M30,40h10l4,-6h20l4,6h10a4,4 0 0 1 4,4v26a4,4 0 0 1 -4,4h-48a4,4 0 0 1 -4,-4v-26a4,4 0 0 1 4,-4z"/>
+  <circle cx="54" cy="57" r="13" fill="#16161A"/>
+  <circle cx="54" cy="57" r="9" fill="#FFB020"/>
+  <circle cx="50.5" cy="53.5" r="2.5" fill="#FFFFFF"/>
+</svg>

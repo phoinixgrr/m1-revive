@@ -1,10 +1,26 @@
-# M1 Revive
+<p align="center">
+  <img src="docs/logo.svg" width="128" alt="M1 Revive logo">
+</p>
+
+<h1 align="center">M1 Revive</h1>
+
+<p align="center">
+  <a href="https://github.com/phoinixgrr/m1-revive/actions/workflows/build.yml"><img src="https://github.com/phoinixgrr/m1-revive/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
+  <a href="https://github.com/phoinixgrr/m1-revive/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/phoinixgrr/m1-revive/build.yml?branch=main&label=tests&logo=github" alt="Tests"></a>
+  <a href="https://github.com/phoinixgrr/m1-revive/releases/latest"><img src="https://img.shields.io/github/v/release/phoinixgrr/m1-revive?label=release" alt="Latest release"></a>
+  <a href="https://github.com/phoinixgrr/m1-revive/releases"><img src="https://img.shields.io/github/downloads/phoinixgrr/m1-revive/total?label=downloads" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white" alt="Android 10+">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/phoinixgrr/m1-revive" alt="MIT license"></a>
+  <a href="https://github.com/phoinixgrr/m1-revive/stargazers"><img src="https://img.shields.io/github/stars/phoinixgrr/m1-revive?style=social" alt="Stars"></a>
+</p>
 
 An Android app for the YI M1 mirrorless camera, replacing the official *YI Mirrorless* app that YI abandoned.
 
 The official app is 32-bit only, so it won't install on current 64-bit-only phones (Pixel 7 and later, among
 others). Where it does install, it can't join the camera's Wi-Fi on Android 10+. M1 Revive was written from
 scratch. It needs no account and has no cloud or tracking, and the APK is about 2 MB.
+
+The story behind it: [My YI M1 Was Abandoned, So I Had AI Help Me Write It a New App](https://www.mastori.dev/posts/yi-m1-camera-new-android-app/).
 
 <p>
   <img src="docs/screenshots/welcome.png" width="19%" alt="Welcome screen with the Connect button">
