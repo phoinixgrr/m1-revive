@@ -95,6 +95,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
     // The live frame is read only inside LivePanel's draw code, so a new frame redraws the picture
     // and the fps counter instead of recomposing the whole screen.
     val frameState = vm.frame.collectAsStateWithLifecycle()
+    val linkBusy by vm.linkBusy.collectAsStateWithLifecycle()
     val facesState = vm.faces.collectAsStateWithLifecycle()
     val trackState = vm.track.collectAsStateWithLifecycle()
     val motion by vm.motionShutter.collectAsStateWithLifecycle()
@@ -135,7 +136,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
 
     val live = @Composable { m: Modifier ->
         LivePanel(
-            frameState = frameState, facesState = facesState, trackState = trackState, status = status, sequence = sequence, assist = assist,
+            frameState = frameState, facesState = facesState, trackState = trackState, status = status, sequence = sequence, linkBusy = linkBusy, assist = assist,
             onChip = { chip ->
                 when (chip) {
                     AssistChip.PEAK -> { vm.prefs.peaking.value = !peaking; vm.applyAssist() }

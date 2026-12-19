@@ -47,7 +47,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -90,6 +92,7 @@ fun LivePanel(
     trackState: State<TrackState?>,
     status: Map<String, String>,
     sequence: Sequence?,
+    linkBusy: Boolean,
     assist: AssistUi,
     onChip: (AssistChip) -> Unit,
     onMore: () -> Unit,
@@ -178,6 +181,16 @@ fun LivePanel(
                 if (battery != null) StatChip("Battery ", "$battery%", "", NeonGreen) else Spacer(Modifier)
                 if (shots != null) StatChip("", shots, " shots left", Amber) else Spacer(Modifier)
                 FpsText(frameState)
+            }
+            if (linkBusy) {
+                Text(
+                    "Wi-Fi busy: live view is slow, shooting still works",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.Black,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)
+                        .background(Amber, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             if ((status["BatteryLevel"]?.toIntOrNull() ?: 100) <= 15) {
                 Text(

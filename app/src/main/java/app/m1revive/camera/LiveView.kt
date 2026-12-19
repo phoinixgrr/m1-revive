@@ -52,16 +52,24 @@ internal fun validRows(b: Bitmap): Int {
     return ((y + 1) / 8 * 8 - 8).coerceAtLeast(0)
 }
 
-/** Receives the camera's UDP live-view stream while remote control is on. */
 /** Shown in the stats log so experiments can be told apart. Set by the view model. */
 @Volatile var keepAliveTag = 0
 
+/** Receives the camera's UDP live-view stream while remote control is on. */
 class LiveViewReceiver(private val network: Network?) {
     private val _frame = MutableStateFlow<LiveFrame?>(null)
     val frame: StateFlow<LiveFrame?> = _frame
 
     private val _status = MutableStateFlow<Map<String, String>>(emptyMap())
     val status: StateFlow<Map<String, String>> = _status
+
+    /**
+     * True while few pictures get through: under 10 a second, or none for 1.5 s. Cleared once
+     * 15 a second arrive again, and shown for at least 2 s so it doesn't flicker. With the camera
+     * close by, this is the 2.4 GHz channel being crowded (neighbours' Wi-Fi), not the app.
+     */
+    private val _linkBusy = MutableStateFlow(false)
+    val linkBusy: StateFlow<Boolean> = _linkBusy
 
     private var job: Job? = null
 
@@ -110,6 +118,7 @@ class LiveViewReceiver(private val network: Network?) {
         assistThread?.shutdown()
         assistThread = null
         latestAssist = null
+        _linkBusy.value = false
     }
 
     private suspend fun assistLoop() {
@@ -144,10 +153,29 @@ class LiveViewReceiver(private val network: Network?) {
             var decoded = 0
             var bytes = 0L
 
+            // Pictures shown in the last 2 s, for the "Wi-Fi busy" signal.
+            val recent = ArrayDeque<Long>()
+            var firstFrameAt = 0L
+            var busySince = 0L
+            fun updateLink(now: Long) {
+                while (recent.isNotEmpty() && now - recent.first() > 2_000) recent.removeFirst()
+                if (firstFrameAt == 0L || now - firstFrameAt < 2_000) return
+                val rate = recent.size / 2f
+                val stalled = now - lastFrameAt > 1_500
+                val busy = _linkBusy.value
+                if (!busy && (stalled || rate < 10f)) {
+                    busySince = now
+                    _linkBusy.value = true
+                } else if (busy && !stalled && rate >= 15f && now - busySince >= 2_000) {
+                    _linkBusy.value = false
+                }
+            }
+
             while (isActive) {
                 try {
                     socket.receive(packet)
                 } catch (_: SocketTimeoutException) {
+                    updateLink(SystemClock.uptimeMillis())
                     continue
                 }
                 bytes += packet.length
@@ -155,13 +183,14 @@ class LiveViewReceiver(private val network: Network?) {
                 if (t - statsAt >= 2_000) {
                     val s = (t - statsAt) / 1000f
                     val st = _status.value
-                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d frames/s=%.1f (partial %.1f) lost/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f shutter=%s iso=%s/%s ka=%d".format(
-                        assembler.packets / s, assembler.lastCount, assembler.completed / s + assembler.partials / s, assembler.partials / s, assembler.gapDrops / s,
+                    Log.d("M1LiveStats", "pkts/s=%.0f pkts/frame=%d frames/s=%.1f (partial %.1f) lost/s=%.1f sent/s=%.1f shown/s=%.1f decode=%.1fms kB/s=%.0f shutter=%s iso=%s/%s ka=%d".format(
+                        assembler.packets / s, assembler.lastCount, assembler.completed / s + assembler.partials / s, assembler.partials / s, assembler.gapDrops / s, assembler.sent / s,
                         decoded / s, if (decoded > 0) decodeNs / decoded / 1e6 else 0.0, bytes / s / 1024,
                         st["ShutterSpeed"], st["ISO"], st["ISOAutoValue"], keepAliveTag))
-                    assembler.packets = 0; assembler.completed = 0; assembler.gapDrops = 0; assembler.partials = 0
+                    assembler.packets = 0; assembler.completed = 0; assembler.gapDrops = 0; assembler.partials = 0; assembler.sent = 0
                     decoded = 0; decodeNs = 0; bytes = 0; statsAt = t
                 }
+                updateLink(t)
                 val frame = assembler.accept(packet.data, packet.length) ?: continue
                 if (frame.status.isNotEmpty()) _status.value = frame.status
                 val t0 = System.nanoTime()
@@ -192,6 +221,8 @@ class LiveViewReceiver(private val network: Network?) {
                     shownInWindow = 0
                 }
                 lastFrameAt = now
+                if (firstFrameAt == 0L) firstFrameAt = now
+                recent.addLast(now)
                 toAssist.trySend(bitmap)
                 val assist = latestAssist
                 _frame.value = LiveFrame(bitmap, now, fps, assist?.histogram, assist?.overlay, assist?.focus)

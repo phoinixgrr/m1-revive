@@ -23,9 +23,11 @@ class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFl
     private val pending = ArrayDeque<Pending>()
     private var lastDelivered: Int? = null
     private var stale = 0
+    private var newestId: Int? = null
 
-    // Counters for the live-view stats log.
-    var packets = 0; var completed = 0; var gapDrops = 0; var partials = 0; var lastCount = 0
+    // Counters for the live-view stats log. [sent]: frames the camera numbered, so frames lost on
+    // the way can be told apart from frames it never sent.
+    var packets = 0; var completed = 0; var gapDrops = 0; var partials = 0; var lastCount = 0; var sent = 0
 
     /** Returns a complete frame body, or null if more packets are needed. */
     fun accept(packet: ByteArray, size: Int): Frame? {
@@ -45,8 +47,14 @@ class FrameAssembler(private val maxFrameBytes: Int = 1 shl 20, private val inFl
             if (++stale < 200) return null
             pending.clear()
             lastDelivered = null
+            newestId = null
         }
         stale = 0
+        val newest = newestId
+        if (newest == null || id - newest > 0) {
+            sent += if (newest == null || id - newest > 1_000) 1 else id - newest
+            newestId = id
+        }
 
         var frame = pending.firstOrNull { it.id == id }
         if (frame == null) {

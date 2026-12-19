@@ -104,6 +104,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val _frame = MutableStateFlow<LiveFrame?>(null)
     val frame: StateFlow<LiveFrame?> = _frame.asStateFlow()
 
+    /** Few live-view pictures are getting through (see [LiveViewReceiver.linkBusy]). */
+    private val _linkBusy = MutableStateFlow(false)
+    val linkBusy: StateFlow<Boolean> = _linkBusy.asStateFlow()
+
     private val _status = MutableStateFlow<Map<String, String>>(emptyMap())
     val status: StateFlow<Map<String, String>> = _status.asStateFlow()
 
@@ -511,6 +515,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         liveJobs += viewModelScope.launch { faceTracker.faces.collect { onFaces(it) } }
         liveJobs += viewModelScope.launch { subjectTracker.state.collect { onTrack(it) } }
         liveJobs += viewModelScope.launch { receiver.status.collect { if (it.isNotEmpty()) _status.value = it } }
+        liveJobs += viewModelScope.launch { receiver.linkBusy.collect { _linkBusy.value = it } }
         liveJobs += viewModelScope.launch {
             // Start remote control, and kick it again if frames stop (the camera can drop it).
             var lastKick = 0L
@@ -547,6 +552,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         faceTracker.enabled = false
         liveJobs.forEach { it.cancel() }
         liveJobs.clear()
+        _linkBusy.value = false
         live?.stop()
         live = null
     }
