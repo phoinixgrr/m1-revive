@@ -599,8 +599,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             _messages.tryEmit("Resetting the camera link. The live view comes back in under a minute")
             runCatching { stopLiveView(); c.http.stopRemote() }
             delay(1_000)
-            // This is expected to time out: the camera stops answering and leaves the Wi-Fi network.
+            // When it works the camera stops answering and leaves the Wi-Fi network, and the app reconnects by itself.
             runCatching { c.http.command("command" to "RCGetCameraCfg", timeoutMs = 12_000) }
+            delay(10_000)
+            if (connection === c) {
+                // Still connected: the camera answered normally and did not reset. Get the live view going again.
+                _messages.tryEmit("The camera didn't reset. Switch it off and on to free the lens ring")
+                if (remoteWanted) startRemote()
+            }
         }
     }
 
