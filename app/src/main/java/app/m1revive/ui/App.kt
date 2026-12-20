@@ -28,13 +28,11 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -306,9 +304,6 @@ private fun ConnectedScreen(vm: CameraViewModel, state: ConnState.Connected) {
         Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
             NavigationRail(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                header = {
-                    IconButton(onClick = vm::disconnect) { Icon(Icons.Filled.Close, contentDescription = "Disconnect") }
-                },
             ) {
                 destinations.forEach { (label, icon, index) ->
                     NavigationRailItem(selected = tab == index, onClick = { tab = index }, icon = { Icon(icon, null) }, label = { Text(label) })

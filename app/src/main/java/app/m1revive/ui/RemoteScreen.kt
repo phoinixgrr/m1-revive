@@ -152,8 +152,7 @@ fun RemoteScreen(vm: CameraViewModel, onOpenPhotos: () -> Unit = {}) {
 
     val live = @Composable { m: Modifier ->
         LivePanel(
-            frameState = frameState, facesState = facesState, trackState = trackState, status = status, sequence = sequence, linkBusy = linkBusy,
-            onDisconnect = if (landscape) null else vm::disconnect, assist = assist,
+            frameState = frameState, facesState = facesState, trackState = trackState, status = status, sequence = sequence, linkBusy = linkBusy, assist = assist,
             onChip = { chip ->
                 when (chip) {
                     AssistChip.PEAK -> { vm.prefs.peaking.value = !peaking; vm.applyAssist() }
