@@ -25,6 +25,8 @@ android {
         versionName = version
         versionCode = (version.split('.').map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)).take(3)
             .let { (a, b, c) -> a * 10000 + b * 100 + c }.coerceAtLeast(1)
+        // Phones only: the face detector's x86 libraries (emulators, Chromebooks) would add 19 MB.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {

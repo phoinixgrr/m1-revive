@@ -18,44 +18,79 @@ An Android app for the YI M1 mirrorless camera, replacing the official *YI Mirro
 
 The official app is 32-bit only, so it won't install on current 64-bit-only phones (Pixel 7 and later, among
 others). Where it does install, it can't join the camera's Wi-Fi on Android 10+. M1 Revive was written from
-scratch. It needs no account and has no cloud or tracking, and the APK is about 2 MB.
+scratch. It needs no account and has no cloud or tracking. Face detection runs on the phone, which is most of
+the app's 21 MB.
 
 The story behind it: [My YI M1 Was Abandoned, So I Had AI Help Me Write It a New App](https://www.mastori.dev/posts/yi-m1-camera-new-android-app/).
 
-<p>
-  <img src="docs/screenshots/welcome.png" width="19%" alt="Welcome screen with the Connect button">
-  <img src="docs/screenshots/remote.png" width="19%" alt="Remote control with live view">
-  <img src="docs/screenshots/photos.png" width="19%" alt="Photos on the card, grouped by day">
-  <img src="docs/screenshots/share.png" width="19%" alt="Sharing options">
-  <img src="docs/screenshots/edit.png" width="19%" alt="Quick editor">
-</p>
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/welcome.png" width="180" alt="Connect screen"><br><sub>One-tap connect</sub></td>
+    <td align="center"><img src="docs/screenshots/remote.png" width="180" alt="Live view with focus peaking and meters"><br><sub>Live view, peaking, meters</sub></td>
+    <td align="center"><img src="docs/screenshots/exposure.png" width="180" alt="EV slider over the live view"><br><sub>EV slider</sub></td>
+    <td align="center"><img src="docs/screenshots/modes.png" width="180" alt="Exposure modes with plain descriptions"><br><sub>Modes explained</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/false-colour.png" width="180" alt="False colour exposure map"><br><sub>False colour</sub></td>
+    <td align="center"><img src="docs/screenshots/tracking.png" width="180" alt="Subject tracking box"><br><sub>Subject tracking</sub></td>
+    <td align="center"><img src="docs/screenshots/assists.png" width="180" alt="Assist and smart shutter switches"><br><sub>Assists, faces, smart shutters</sub></td>
+    <td align="center"><img src="docs/screenshots/more.png" width="180" alt="Picture settings, timer, time-lapse, bracketing, scenes"><br><sub>Timer, time-lapse, scenes</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/photos.png" width="180" alt="Photos on the card, grouped by day"><br><sub>Photos by day</sub></td>
+    <td align="center"><img src="docs/screenshots/create.png" width="180" alt="Create from photos: time-lapse video, HDR, star trails, smooth long exposure"><br><sub>Create: MP4, HDR, star trails</sub></td>
+    <td align="center"><img src="docs/screenshots/share.png" width="180" alt="Share options"><br><sub>Quick or original share</sub></td>
+    <td align="center"><img src="docs/screenshots/edit.png" width="180" alt="Quick editor"><br><sub>Quick edits</sub></td>
+  </tr>
+</table>
 
 ## Features
 
-**Remote**
-- Connect with one tap: the camera is found over Bluetooth and the phone joins its Wi-Fi automatically.
+**Connect**
+- One tap: the camera is found over Bluetooth and the phone joins its Wi-Fi automatically.
 - Auto-connect: with the app open, switching the paired camera on is enough. It can be turned off.
-- Live view, tap to focus, remote shutter (the volume keys work as a shutter too).
-- Every setting: mode, shutter, aperture, ISO, EV, white balance, focus, drive, metering, format, size, aspect,
-  color style.
-- Self-timer, time-lapse (2 s to 5 min intervals) and exposure bracketing (3/5/7 shots).
-- Grid and histogram overlays.
-- Optional auto-save: each new shot is copied to the phone right after it's taken.
+- The camera's clock is set from the phone on every connect.
+
+**Remote**
+- Live view up to about 28 frames a second, with battery level and shots left.
+- Every setting on one screen: mode, shutter, aperture, ISO, EV, white balance, focus, drive, metering and
+  format, plus size, aspect and color style. Modes are explained in plain words.
+- EV slider over the live view. Tap to focus, AF button, remote shutter; the volume keys work as a shutter too.
+- Pinch the live view to magnify it and check focus.
+- Self-timer, time-lapse (2 s to 5 min intervals), exposure bracketing (3/5/7 shots) and one-tap scenes. Save
+  your own scenes.
+- A "Wi-Fi busy" banner when the camera's Wi-Fi is crowded, so a slow picture isn't a mystery.
+
+**Assists**
+- Focus peaking in four colours, with a focus meter in manual focus.
+- Zebras, false colour, and an exposure meter: a histogram with a plain verdict.
+- Grids: thirds, golden ratio, diagonals, centre.
+
+**Smart shooting** (on the phone, no internet)
+- Face boxes, and face autofocus that follows the biggest face.
+- Smile shutter: takes the photo when everyone in view smiles with their eyes open.
+- Subject tracking: press and hold anything in the live view and the focus follows it.
+- Motion shutter: takes a photo when something moves, like a trail camera.
 
 **Photos**
 - Browse the card by day. Filter by JPG, RAW or not yet on the phone.
-- Swipe through photos full screen; pinch or double-tap to zoom.
+- Swipe through photos full screen with their exposure details; pinch or double-tap to zoom.
 - Copy all new photos, a day, or a selection to `DCIM/M1 Revive`. JPG and DNG are both supported.
+- Optional: copy each shot to the phone right after it's taken, and add the phone's location to saved JPGs.
 - Share to any app. *Quick share* sends 2048 px copies (fast in messaging apps, camera metadata removed);
   *Original* sends the full file.
 - Quick edits: rotate, crop (1:1, 4:5, 16:9, 3:2), brightness, contrast, saturation, warmth, B&W. Edits are
   saved as a new copy; the photo on the card is never changed.
+- Create from a selection: a time-lapse MP4, an HDR merge, star trails, or a smooth long exposure.
 
-The camera's clock is set from the phone on every connect.
+**Settings**
+- Camera name, firmware and lens; Disconnect; auto-connect, shutter sound, keep the screen on, auto-save,
+  location; forget the paired camera.
 
 ## Install
 
-Download the APK from [Releases](../../releases) and open it on your phone. Requires Android 10 or newer.
+Download the APK from [Releases](../../releases) and open it on your phone. Requires Android 10 or newer and an ARM phone (any
+phone from the last decade). It installs as an update over earlier versions.
 
 ## First connection
 
@@ -66,17 +101,26 @@ Download the APK from [Releases](../../releases) and open it on your phone. Requ
 5. When Android asks to join `YI_M1_xxxxxx`, tap **Connect**.
 
 After that, the app connects by itself whenever it's open and the camera is switched on (turn off
-**Connect automatically** on the connect screen if you'd rather tap).
+**Connect automatically** on the connect screen or in Settings if you'd rather tap). To disconnect, use
+**Settings → Disconnect**.
 
 ## Troubleshooting
 
 - **Camera not found:** check it's on and nearby, then turn the phone's Bluetooth off and on.
 - **Camera asks to pair again:** another app paired with it since. The camera remembers only one phone.
 - **Stuck joining Wi-Fi:** if `YI_M1_…` is saved in Android's Wi-Fi settings, forget it there and retry.
+- **Live view is slow or stutters ("Wi-Fi busy"):** the camera always uses 2.4 GHz channel 11 and sends each
+  frame as dozens of packets with no resending, so neighbouring Wi-Fi on that channel costs it whole frames.
+  The original app suffers the same. Move to another room, away from neighbours' routers. The shutter and
+  settings keep working while the picture stutters.
+- **Lens ring does nothing in manual focus:** a camera firmware bug (the original app has it too). Once the
+  camera has autofocused, it ignores the ring in MF until it restarts. When you switch to MF after autofocus,
+  M1 Revive offers **Restart camera**, which brings the ring back in under a minute. Switching the camera off
+  and on works too, and setting MF before any autofocus avoids it.
 - **Live view freezes:** the app restarts it after a few seconds. If it stays frozen, disconnect and reconnect.
 
 When reporting a bug, include your Android version, the camera firmware, and if possible
-`adb logcat -s M1Ble M1Wifi M1Connect M1VM M1Live M1Http`.
+`adb logcat -s M1Ble M1Wifi M1Connect M1VM M1Live M1Http M1LiveStats`.
 
 ## How it works
 
