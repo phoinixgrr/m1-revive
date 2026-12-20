@@ -63,6 +63,10 @@ import app.m1revive.camera.CameraSetting
 import app.m1revive.camera.LiveFrame
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 
 /** Composition guides drawn over the live picture. */
 enum class GridStyle(val label: String) {
@@ -93,6 +97,7 @@ fun LivePanel(
     status: Map<String, String>,
     sequence: Sequence?,
     linkBusy: Boolean,
+    onDisconnect: (() -> Unit)?,
     assist: AssistUi,
     onChip: (AssistChip) -> Unit,
     onMore: () -> Unit,
@@ -183,7 +188,14 @@ fun LivePanel(
                     if (battery != null) StatChip("Battery ", "$battery%", "", NeonGreen)
                     if (shots != null) StatChip("", shots, " shots left", Amber)
                 }
-                FpsText(frameState)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FpsText(frameState)
+                    if (onDisconnect != null) {
+                        IconButton(onClick = onDisconnect, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Disconnect", tint = Color.White)
+                        }
+                    }
+                }
             }
             if (linkBusy) {
                 Text(

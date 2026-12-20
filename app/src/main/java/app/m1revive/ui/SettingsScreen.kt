@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.m1revive.BuildConfig
 import app.m1revive.CameraViewModel
+import app.m1revive.ConnState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
 
 @Composable
 fun SettingsScreen(vm: CameraViewModel) {
@@ -37,6 +40,7 @@ fun SettingsScreen(vm: CameraViewModel) {
     val sound by vm.prefs.shutterSound.flow.collectAsStateWithLifecycle()
     val keepAwake by vm.prefs.keepAwake.flow.collectAsStateWithLifecycle()
     var confirmForget by remember { mutableStateOf(false) }
+    val conn by vm.conn.collectAsStateWithLifecycle()
 
     // Location is only asked for when the switch is turned on, and the switch stays off if declined.
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -47,6 +51,20 @@ fun SettingsScreen(vm: CameraViewModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        (conn as? ConnState.Connected)?.let { c ->
+            Header("Camera")
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(c.cameraLabel, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        listOfNotNull("Firmware ${c.firmware}", c.lens).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(onClick = vm::disconnect) { Text("Disconnect") }
+            }
+        }
         Header("Connection")
         SwitchRow(
             "Connect automatically", "When the app is open and the camera is switched on",
@@ -74,7 +92,7 @@ fun SettingsScreen(vm: CameraViewModel) {
 
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()
-        Header("Camera")
+        Header("Pairing")
         OutlinedButton(onClick = { confirmForget = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Forget this camera")
         }
