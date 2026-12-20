@@ -178,8 +178,11 @@ fun LivePanel(
             ) {
                 val battery = status["BatteryLevel"]
                 val shots = status["SurplusPhotoCnts"]
-                if (battery != null) StatChip("Battery ", "$battery%", "", NeonGreen) else Spacer(Modifier)
-                if (shots != null) StatChip("", shots, " shots left", Amber) else Spacer(Modifier)
+                // Battery and shots left side by side on the left, the frame rate on the right.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (battery != null) StatChip("Battery ", "$battery%", "", NeonGreen)
+                    if (shots != null) StatChip("", shots, " shots left", Amber)
+                }
                 FpsText(frameState)
             }
             if (linkBusy) {
