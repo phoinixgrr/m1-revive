@@ -153,7 +153,6 @@ class LiveViewReceiver(private val network: Network?) {
             var decoded = 0
             var bytes = 0L
 
-            var layoutLogged = false
             // Pictures shown in the last 2 s, for the "Wi-Fi busy" signal.
             val recent = ArrayDeque<Long>()
             var firstFrameAt = 0L
@@ -193,10 +192,6 @@ class LiveViewReceiver(private val network: Network?) {
                 }
                 updateLink(t)
                 val frame = assembler.accept(packet.data, packet.length) ?: continue
-                if (!layoutLogged && !frame.partial) {
-                    layoutLogged = true
-                    Log.i("M1Jpeg", "live-view JPEG: ${JpegLayout.parse(frame.jpeg)} bytes=${frame.jpeg.size} packets=${assembler.lastCount}")
-                }
                 if (frame.status.isNotEmpty()) _status.value = frame.status
                 val t0 = System.nanoTime()
                 val decodedBmp = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size, options) ?: continue

@@ -99,7 +99,7 @@ While remote control is on, the camera sends frames to UDP port 54321. On firmwa
 split into datagrams with a 12-byte big-endian header: `frame id`, `packet count`, `packet index`. Older firmware
 sends one RTP-framed datagram per frame.
 
-A reassembled frame is a **2048-byte NUL-padded JSON status block**, then an **800×600 JPEG**. The status keys are
+A reassembled frame is a **2048-byte NUL-padded JSON status block**, then an **800×600 JPEG** (baseline, 4:2:2, about 55 KB in ~39 datagrams, no restart markers: after a lost datagram only the part of the picture before the gap can be decoded). The status keys are
 `BatteryLevel`, `SurplusPhotoCnts`, `ExposureMode`, `ShutterSpeed`, `Fnumber`, `FnumberMin`, `FnumberMax`,
 `ISOSetting`, `ISOAutoValue`, `EV`, `WB`, `FocusMode`, `FocusSupport`, `DriveMode`, `DelayShootCnt`,
 `MeteringMode`, `FileFormat`, `ImageQuality`, `ImageAspect`, `ColorMode` and `LensStatus`.
